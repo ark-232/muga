@@ -113,6 +113,10 @@ final class AppState {
 
     private let claudeProvider = ClaudeProvider()
     private let codexProvider = CodexProvider()
+    private let oauth = AnthropicOAuth()
+
+    /// Surfaced in Settings when the opt-in path is on but not working.
+    var oauthProblem: String?
     private var refreshTask: Task<Void, Never>?
 
     /// A `Task.sleep` loop rather than a `Timer`: cancellable, actor-isolated, no run loop
@@ -138,8 +142,23 @@ final class AppState {
         isRefreshing = true
         defer { isRefreshing = false }
 
+        // Opt-in only, and a failure here must never degrade the local reading.
+        var reported: AnthropicOAuth.Report?
+        if preferences.useAnthropicOAuth {
+            do {
+                reported = try await oauth.fetch()
+                oauthProblem = nil
+            } catch {
+                reported = nil
+                oauthProblem = (error as? AnthropicOAuth.Failure)?.userMessage
+                    ?? error.localizedDescription
+            }
+        } else {
+            oauthProblem = nil
+        }
+
         // Read independently: one provider being absent or failing must not blank the other.
-        async let c = claudeProvider.snapshot()
+        async let c = claudeProvider.snapshot(reported: reported)
         async let x = codexProvider.snapshot()
         let (claudeSnap, codexSnap) = await (c, x)
 

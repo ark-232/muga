@@ -85,6 +85,8 @@ struct CalloutBubble: Shape {
     var tailHeight: CGFloat = 22
     /// Y of the tail tip, in this shape's own coordinate space. Driven by the ring's centre.
     var tailY: CGFloat
+    /// Tail points left instead of right, for a slab moulded into the left edge.
+    var onLeading: Bool = false
 
     var animatableData: CGFloat {
         get { tailY }
@@ -92,8 +94,10 @@ struct CalloutBubble: Shape {
     }
 
     func path(in rect: CGRect) -> Path {
-        let body = CGRect(x: rect.minX, y: rect.minY,
-                          width: max(0, rect.width - tailWidth), height: rect.height)
+        let body = CGRect(x: onLeading ? rect.minX + tailWidth : rect.minX,
+                          y: rect.minY,
+                          width: max(0, rect.width - tailWidth),
+                          height: rect.height)
 
         var p = Path(roundedRect: body, cornerRadius: cornerRadius, style: .continuous)
 
@@ -104,15 +108,18 @@ struct CalloutBubble: Shape {
         guard maxY > minY else { return p }
         let y = min(max(tailY, minY), maxY)
 
+        // Base sits on the body edge nearest the slab; the tip reaches the outer edge.
+        let baseX = onLeading ? body.minX + 1 : body.maxX - 1
+        let tipX  = onLeading ? rect.minX : rect.maxX
+        let ctrlX = onLeading ? rect.minX + tailWidth * 0.35 : rect.maxX - tailWidth * 0.35
+
         var tail = Path()
-        tail.move(to: CGPoint(x: body.maxX - 1, y: y - tailHeight / 2))
+        tail.move(to: CGPoint(x: baseX, y: y - tailHeight / 2))
         // Slight curvature on the way to the tip keeps it from looking like a paper dart.
-        tail.addQuadCurve(
-            to: CGPoint(x: rect.maxX, y: y),
-            control: CGPoint(x: rect.maxX - tailWidth * 0.35, y: y - tailHeight * 0.18))
-        tail.addQuadCurve(
-            to: CGPoint(x: body.maxX - 1, y: y + tailHeight / 2),
-            control: CGPoint(x: rect.maxX - tailWidth * 0.35, y: y + tailHeight * 0.18))
+        tail.addQuadCurve(to: CGPoint(x: tipX, y: y),
+                          control: CGPoint(x: ctrlX, y: y - tailHeight * 0.18))
+        tail.addQuadCurve(to: CGPoint(x: baseX, y: y + tailHeight / 2),
+                          control: CGPoint(x: ctrlX, y: y + tailHeight * 0.18))
         tail.closeSubpath()
         p.addPath(tail)
         return p

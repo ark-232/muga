@@ -4,6 +4,7 @@ import SwiftUI
 /// Lets the panel set the hit-test rect without knowing the hosting view's content type.
 protocol InteractiveRectHosting: AnyObject {
     func setInteractiveRect(_ rect: CGRect)
+    func setRightClickHandler(_ handler: @escaping (NSPoint) -> Void)
 }
 
 /// Hosting view that lets clicks fall through its transparent regions.
@@ -15,11 +16,29 @@ protocol InteractiveRectHosting: AnyObject {
 /// measures and reports instead, which is the only thing that knows where the visible pixels are.
 final class PassthroughHostingView<Content: View>: NSHostingView<Content>, InteractiveRectHosting {
     var interactiveRect: CGRect = .zero
+    var onRightClick: ((NSPoint) -> Void)?
+
     func setInteractiveRect(_ rect: CGRect) { interactiveRect = rect }
+    func setRightClickHandler(_ handler: @escaping (NSPoint) -> Void) { onRightClick = handler }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard interactiveRect.contains(point) else { return nil }
         return super.hitTest(point) ?? self
+    }
+
+    /// Right-click lives here rather than on the tracking view beneath, which returns nil from
+    /// `hitTest` and therefore receives no mouse events at all — tracking areas fire
+    /// independently of hit-testing, but `rightMouseDown` does not.
+    ///
+    /// This works even though the panel never becomes key: key status gates keyboard focus,
+    /// not mouse delivery.
+    override func rightMouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard interactiveRect.contains(point) else {
+            super.rightMouseDown(with: event)
+            return
+        }
+        onRightClick?(event.locationInWindow)
     }
 }
 
@@ -36,8 +55,6 @@ final class HoverTrackingView: NSView {
     /// firing when the app is inactive, and an agent app is never active. Which ring the
     /// pointer is over therefore has to be resolved from AppKit mouse tracking.
     var onMouseMove: ((NSPoint) -> Void)?
-    var onRightClick: ((NSPoint) -> Void)?
-
     var trackedRect: CGRect = .zero {
         didSet { if trackedRect != oldValue { rebuild() } }
     }
@@ -67,18 +84,6 @@ final class HoverTrackingView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         onMouseMove?(convert(event.locationInWindow, from: nil))
-    }
-
-    /// Right-click is the control surface of last resort: an agent app has no Dock icon and its
-    /// panel never becomes key, so SwiftUI's `.contextMenu` is unreliable here. Handling
-    /// `rightMouseDown` on the AppKit view and popping an `NSMenu` explicitly always works.
-    override func rightMouseDown(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        guard trackedRect.contains(point) else {
-            super.rightMouseDown(with: event)
-            return
-        }
-        onRightClick?(event.locationInWindow)
     }
 
     // Sits behind the SwiftUI content; must never intercept left clicks.
@@ -143,6 +148,11 @@ final class OverlayPanel: NSPanel {
                              height: rect.height)
         (host as? any InteractiveRectHosting)?.setInteractiveRect(flipped.insetBy(dx: -2, dy: -2))
         hoverView.trackedRect = flipped.insetBy(dx: -8, dy: -8)
+    }
+
+    /// Installs the context-menu handler on the hosting view.
+    func setRightClickHandler(_ handler: @escaping (NSPoint) -> Void) {
+        (host as? any InteractiveRectHosting)?.setRightClickHandler(handler)
     }
 
     func apply(_ placement: SlabPlacement) {

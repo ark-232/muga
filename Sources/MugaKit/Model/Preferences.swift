@@ -78,6 +78,10 @@ public struct Preferences: Codable, Sendable, Hashable {
     public var launchAtLogin: Bool
     /// Seconds of quiet before `whenActive` fades the slab out.
     public var idleFadeSeconds: Double
+    /// Opt-in: read the Claude Code OAuth credential to get server-reported figures.
+    ///
+    /// Off by default and must stay that way. See `AnthropicOAuth` for why.
+    public var useAnthropicOAuth: Bool
 
     public init(slots: [ProviderSlot] = Provider.allCases.map { ProviderSlot(provider: $0) },
                 edge: SlabEdge = .rightEdge,
@@ -85,7 +89,8 @@ public struct Preferences: Codable, Sendable, Hashable {
                 verticalOffset: Double = 0,
                 showPercentages: Bool = true,
                 launchAtLogin: Bool = false,
-                idleFadeSeconds: Double = 90) {
+                idleFadeSeconds: Double = 90,
+                useAnthropicOAuth: Bool = false) {
         self.slots = slots
         self.edge = edge
         self.visibility = visibility
@@ -93,6 +98,7 @@ public struct Preferences: Codable, Sendable, Hashable {
         self.showPercentages = showPercentages
         self.launchAtLogin = launchAtLogin
         self.idleFadeSeconds = idleFadeSeconds
+        self.useAnthropicOAuth = useAnthropicOAuth
     }
 
     /// Enabled providers, in the user's chosen order.
@@ -119,6 +125,9 @@ public struct Preferences: Codable, Sendable, Hashable {
         showPercentages = try c.decodeIfPresent(Bool.self, forKey: .showPercentages) ?? true
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
         idleFadeSeconds = try c.decodeIfPresent(Double.self, forKey: .idleFadeSeconds) ?? 90
+        // Defaults to false even if an older stored value is absent: an opt-in must never
+        // switch itself on through a decoding fallback.
+        useAnthropicOAuth = try c.decodeIfPresent(Bool.self, forKey: .useAnthropicOAuth) ?? false
     }
 }
 

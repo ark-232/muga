@@ -44,6 +44,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         installStatusItem()
+
+        // `Muga --settings` opens the settings window straight away. Useful for support ("run
+        // this and check the Providers tab") and for verifying the window without driving a
+        // modal NSMenu, which synthetic events cannot reach.
+        if CommandLine.arguments.contains("--settings") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                self?.openSettings()
+            }
+        }
+
         state.onPreferencesChanged = { [weak self] _ in self?.rebuildPanels() }
         rebuildPanels()
         state.startRefreshing()
@@ -237,7 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             // Right-click works here even though the panel never becomes key: key status gates
             // keyboard focus, not mouse delivery.
-            panel.hoverView.onRightClick = { [weak self, weak panel] location in
+            panel.setRightClickHandler { [weak self, weak panel] location in
                 MainActor.assumeIsolated {
                     guard let self, let panel, let view = panel.contentView else { return }
                     self.buildMenu().popUp(positioning: nil,

@@ -132,3 +132,55 @@ struct CodexAttributionTests {
         #expect(tokens.total == 73_754)
     }
 }
+
+@Suite("Anthropic OAuth parsing")
+struct AnthropicOAuthTests {
+
+    @Test("parses the documented window shape and normalises percentages to fractions")
+    func parsesPercentages() throws {
+        let json = """
+        {"five_hour":{"utilization":73,"resets_at":"2026-08-27T23:30:00.000Z"},
+         "seven_day":{"utilization":7,"resets_at":"2026-08-28T00:00:00.000Z"},
+         "seven_day_opus":{"utilization":41,"resets_at":"2026-08-28T00:00:00.000Z"}}
+        """
+        let r = try AnthropicOAuth.parse(Data(json.utf8))
+        #expect(abs((r.session?.utilization ?? 0) - 0.73) < 0.001)
+        #expect(abs((r.weekly?.utilization ?? 0) - 0.07) < 0.001)
+        #expect(abs((r.weeklyOpus?.utilization ?? 0) - 0.41) < 0.001)
+        #expect(r.session?.resetsAt != nil)
+    }
+
+    @Test("accepts a fractional utilization without dividing it again")
+    func acceptsFractions() throws {
+        let r = try AnthropicOAuth.parse(Data(#"{"five_hour":{"utilization":0.42}}"#.utf8))
+        #expect(abs((r.session?.utilization ?? 0) - 0.42) < 0.001)
+    }
+
+    /// The endpoint is undocumented and can change shape. A partial answer must survive.
+    @Test("a missing window comes back nil rather than failing the whole read")
+    func partialResponseSurvives() throws {
+        let r = try AnthropicOAuth.parse(Data(#"{"seven_day":{"utilization":12}}"#.utf8))
+        #expect(r.session == nil)
+        #expect(r.weeklyOpus == nil)
+        #expect(r.weekly != nil)
+    }
+
+    @Test("camelCase and relative-reset variants are tolerated")
+    func toleratesVariants() throws {
+        let r = try AnthropicOAuth.parse(
+            Data(#"{"fiveHour":{"used_percent":55,"resets_in_seconds":3060}}"#.utf8))
+        #expect(abs((r.session?.utilization ?? 0) - 0.55) < 0.001)
+        let reset = try #require(r.session?.resetsAt)
+        #expect(abs(reset.timeIntervalSinceNow - 3060) < 5)
+    }
+
+    @Test("a response with no recognisable window is an error, not silent zeroes")
+    func unrecognisedShapeThrows() {
+        #expect(throws: AnthropicOAuth.Failure.malformed) {
+            try AnthropicOAuth.parse(Data(#"{"something_else":true}"#.utf8))
+        }
+        #expect(throws: AnthropicOAuth.Failure.malformed) {
+            try AnthropicOAuth.parse(Data("not json".utf8))
+        }
+    }
+}

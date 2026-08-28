@@ -27,8 +27,13 @@ public struct ClaudeProvider: Sendable {
     ///
     /// Marked `@concurrent` so it runs off the caller's actor: this walks hundreds of megabytes
     /// and must never execute on the main actor, where it would stall the UI for seconds.
+    /// Server-reported windows, when the opt-in OAuth path is enabled and succeeds.
+    ///
+    /// Passed in rather than fetched here so the caller owns the opt-in decision and the error
+    /// surface; this provider stays a pure local reader.
     @concurrent
-    public func snapshot(lookback: TimeInterval = 7 * 24 * 3600) async -> UsageSnapshot {
+    public func snapshot(lookback: TimeInterval = 7 * 24 * 3600,
+                         reported: AnthropicOAuth.Report? = nil) async -> UsageSnapshot {
         let since = Date().addingTimeInterval(-lookback)
         let files = store.discover(modifiedSince: since.addingTimeInterval(-86_400))
         let records = store.records(files: files, since: since)
@@ -82,6 +87,27 @@ public struct ClaudeProvider: Sendable {
                                        utilization: min(Double(opusTokens.billableWeight) / weeklyCeiling, 1.5),
                                        resetsAt: nextWeeklyReset(),
                                        confidence: .estimated))
+        }
+
+        // Server-reported figures replace the inferred ones window for window. Anything the
+        // service does not report keeps its estimate, so a partial answer still improves the
+        // display rather than blanking it.
+        if let reported {
+            func override(_ kind: UsageWindow.Kind, _ w: AnthropicOAuth.ReportedWindow?) {
+                guard let w else { return }
+                let replacement = UsageWindow(kind: kind,
+                                              utilization: w.utilization,
+                                              resetsAt: w.resetsAt,
+                                              confidence: .reported)
+                if let i = windows.firstIndex(where: { $0.kind == kind }) {
+                    windows[i] = replacement
+                } else {
+                    windows.append(replacement)
+                }
+            }
+            override(.session, reported.session)
+            override(.weekly, reported.weekly)
+            override(.weeklyOpus, reported.weeklyOpus)
         }
 
         let lastActivity = records.last?.timestamp ?? .distantPast

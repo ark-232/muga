@@ -173,35 +173,46 @@ struct SlabPreview: View {
 }
 
 struct LaunchAtLoginToggle: View {
-    @State private var enabled = SMAppService.mainApp.status == .enabled
+    /// Bumped to force a re-read of the real system state; never itself the source of truth.
+    @State private var revision = 0
     @State private var problem: String?
+
+    private var status: SMAppService.Status { SMAppService.mainApp.status }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Toggle("Launch at login", isOn: $enabled)
-                .onChange(of: enabled) { _, want in apply(want) }
+            // The binding reads the SYSTEM state and writes only on user interaction.
+            //
+            // The obvious version — @State mirroring the status, with .onChange calling
+            // register() — is a trap, and it bit here: any programmatic sync of that state
+            // (an .onAppear, a view rebuild) fires .onChange and registers a real login item
+            // the user never asked for. This app did exactly that to its author's Mac.
+            // Registering is a change to the user's system and must happen only on a click.
+            Toggle("Launch at login", isOn: Binding(
+                get: { _ = revision; return status == .enabled },
+                set: { apply($0) }
+            ))
             if let problem {
                 Text(problem).font(.caption).foregroundStyle(.secondary)
+            } else if status == .requiresApproval {
+                Text("Approve Muga in System Settings › General › Login Items.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
-        .onAppear {
-            // Re-read rather than trusting cached state: the user can change this directly in
-            // System Settings while the app is running.
-            enabled = SMAppService.mainApp.status == .enabled
-        }
+        // Re-read on appear rather than trusting a cached value: the user can change this
+        // directly in System Settings while the app is running.
+        .onAppear { revision += 1 }
     }
 
     private func apply(_ want: Bool) {
         do {
             if want { try SMAppService.mainApp.register() }
             else { try SMAppService.mainApp.unregister() }
-            problem = SMAppService.mainApp.status == .requiresApproval
-                ? "Approve Muga in System Settings › General › Login Items."
-                : nil
+            problem = nil
         } catch {
             problem = error.localizedDescription
-            enabled = SMAppService.mainApp.status == .enabled
         }
+        revision += 1
     }
 }
 
@@ -249,10 +260,7 @@ struct ProvidersPane: View {
             .listStyle(.inset)
 
             Divider()
-            Text("Muga reads only the local transcripts these tools already write. It never opens your Keychain and makes no network requests.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            AccuracySection(state: state)
                 .padding(16)
         }
     }
@@ -261,6 +269,49 @@ struct ProvidersPane: View {
         switch provider {
         case .claude: "~/.claude/projects"
         case .codex:  "~/.codex/sessions"
+        }
+    }
+}
+
+/// The opt-in that turns inferred percentages into server-reported ones.
+///
+/// Presented with the trade-off stated plainly rather than buried, because enabling it uses a
+/// credential belonging to another application and Anthropic's terms speak to that directly.
+/// A user who turns this on should know exactly what they are turning on.
+struct AccuracySection: View {
+    @Bindable var state: AppState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Accuracy")
+                .font(.system(size: 12, weight: .semibold))
+
+            Text("By default Muga reads only the local transcripts these tools already write. "
+                 + "Providers do not publish plan ceilings, so session and weekly percentages "
+                 + "are inferred from your own history and shown with a dashed ring and a ~.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Toggle(isOn: $state.preferences.useAnthropicOAuth) {
+                Text("Use exact figures from Anthropic")
+            }
+
+            Text("Reads the credential Claude Code stores in your Keychain and calls an "
+                 + "undocumented Anthropic endpoint. macOS will ask your permission the first "
+                 + "time. Anthropic's terms restrict third-party use of subscription "
+                 + "credentials, and the endpoint can change or stop working without notice. "
+                 + "Everything else in Muga keeps working either way.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let problem = state.oauthProblem, state.preferences.useAnthropicOAuth {
+                Label(problem, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }

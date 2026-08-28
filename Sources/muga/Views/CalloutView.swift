@@ -12,9 +12,11 @@ struct CalloutView: View {
     let showDetail: Bool
     /// Tail target, in this view's own coordinates.
     let tailY: CGFloat
+    /// Tail points left, for a slab on the left screen edge.
+    var tailOnLeading: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 13) {
             header
             ForEach(snapshot.windows, id: \.kind) { w in
                 WindowRow(window: w, provider: provider)
@@ -27,13 +29,18 @@ struct CalloutView: View {
             }
             if showDetail { detail }
         }
-        .padding(14)
-        .padding(.trailing, Theme.calloutTailWidth)
+        // Generous headroom above the mark. At 14pt the header crowded the bubble's top edge;
+        // the reference leaves noticeably more air above the title than below it.
+        .padding(.top, 22)
+        .padding(.bottom, 14)
+        .padding(.leading, tailOnLeading ? Theme.calloutTailWidth + 14 : 14)
+        .padding(.trailing, tailOnLeading ? 14 : Theme.calloutTailWidth + 14)
         .frame(width: Theme.calloutWidth + Theme.calloutTailWidth, alignment: .leading)
         .background {
             CalloutBubble(cornerRadius: Theme.calloutCorner,
                           tailWidth: Theme.calloutTailWidth,
-                          tailY: tailY)
+                          tailY: tailY,
+                          onLeading: tailOnLeading)
                 .fill(Theme.calloutFill)
                 .shadow(color: .black.opacity(0.5),  radius: 4,  y: 2)
                 .shadow(color: .black.opacity(0.32), radius: 18, y: 10)
