@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import ServiceManagement
 import MugaKit
 
 @main
@@ -7,72 +8,242 @@ struct MugaApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        // An agent app still needs one scene. Settings is the conventional choice; the real UI
-        // is the panel the delegate manages.
-        Settings {
-            SettingsView(state: delegate.state)
-        }
+        // A SwiftUI App needs a scene, but every real surface here is AppKit-owned.
+        //
+        // Notably this is NOT a MenuBarExtra. On macOS 26 a SwiftUI app whose only scene is a
+        // MenuBarExtra tears that scene down when the status item is hidden — by the user, or
+        // by Control Center's blocklist — and then terminates itself because no scenes remain.
+        // An NSStatusItem owned by the delegate cannot be killed that way.
+        Settings { EmptyView() }
     }
 }
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let state = AppState()
-    private var panels: [NotchPanel] = []
+
+    private var panels: [OverlayPanel] = []
+    private var statusItem: NSStatusItem?
+    private var settingsWindow: NSWindow?
     private var hoverTask: Task<Void, Never>?
 
+    // MARK: Lifecycle
+
     func applicationWillFinishLaunching(_ notification: Notification) {
-        // No Dock icon, no menu bar presence of its own — the pill is the whole interface.
+        // No Dock icon, no app switcher entry. The slab is the interface.
         NSApp.setActivationPolicy(.accessory)
+        installMainMenu()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        buildPanels()
+        // Headless design-iteration path: render component sheets and exit.
+        if let i = CommandLine.arguments.firstIndex(of: "--render"),
+           i + 1 < CommandLine.arguments.count {
+            PreviewRender.run(into: CommandLine.arguments[i + 1])
+            NSApp.terminate(nil)
+            return
+        }
+        installStatusItem()
+        state.onPreferencesChanged = { [weak self] _ in self?.rebuildPanels() }
+        rebuildPanels()
         state.startRefreshing()
 
-        // Rebuild on display changes: connecting a monitor, changing resolution, or waking can
-        // all move or remove the screen the pill was anchored to.
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.buildPanels() }
+            MainActor.assumeIsolated { self?.rebuildPanels() }
         }
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification,
             object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.buildPanels()
+                self?.rebuildPanels()
                 Task { await self?.state.refresh() }
             }
         }
     }
 
+    /// Closing the Settings window must not take the agent with it.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
     func applicationWillTerminate(_ notification: Notification) {
         state.stopRefreshing()
         hoverTask?.cancel()
+        for panel in panels { panel.orderOut(nil) }
+        panels.removeAll()
     }
 
-    private func buildPanels() {
+    /// An accessory app gets no menu bar of its own, so Cmd-Q would otherwise do nothing.
+    /// Installing a minimal main menu restores the shortcut users expect.
+    private func installMainMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem()
+        main.addItem(appItem)
+        let appMenu = NSMenu()
+        appItem.submenu = appMenu
+        appMenu.addItem(withTitle: "Settings…",
+                        action: #selector(openSettings),
+                        keyEquivalent: ",").target = self
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit Muga",
+                        action: #selector(NSApplication.terminate(_:)),
+                        keyEquivalent: "q")
+        NSApp.mainMenu = main
+    }
+
+    // MARK: Status item — the control surface
+
+    private func installStatusItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.button?.image = NSImage(systemSymbolName: "gauge.with.needle",
+                                     accessibilityDescription: "Muga")
+        item.button?.image?.isTemplate = true
+        item.menu = buildMenu()
+        statusItem = item
+    }
+
+    private func buildMenu() -> NSMenu {
+        let menu = NSMenu()
+
+        let header = NSMenuItem(title: "Muga", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+        menu.addItem(.separator())
+
+        for provider in state.orderedProviders {
+            let snap = state.snapshot(for: provider)
+            let pct = snap.headlineWindow.map {
+                $0.confidence.isExact ? "\($0.percent)%" : "~\($0.percent)%"
+            } ?? "no data"
+            let item = NSMenuItem(title: "\(provider.displayName): \(pct)",
+                                  action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+
+        // SlabVisibility is the fix for "it just hovers there with no way to get rid of it".
+        let visibility = NSMenu()
+        for option in SlabVisibility.allCases {
+            let item = NSMenuItem(title: option.label,
+                                  action: #selector(setVisibility(_:)),
+                                  keyEquivalent: "")
+            item.target = self
+            item.representedObject = option.rawValue
+            item.state = state.preferences.visibility == option ? .on : .off
+            visibility.addItem(item)
+        }
+        let visibilityItem = NSMenuItem(title: "Show Slab", action: nil, keyEquivalent: "")
+        visibilityItem.submenu = visibility
+        menu.addItem(visibilityItem)
+
+        let refresh = NSMenuItem(title: "Refresh Now", action: #selector(refreshNow),
+                                 keyEquivalent: "r")
+        refresh.target = self
+        menu.addItem(refresh)
+
+        menu.addItem(.separator())
+        let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings),
+                                  keyEquivalent: ",")
+        settings.target = self
+        menu.addItem(settings)
+
+        let quit = NSMenuItem(title: "Quit Muga", action: #selector(NSApplication.terminate(_:)),
+                              keyEquivalent: "q")
+        menu.addItem(quit)
+        return menu
+    }
+
+    @objc private func setVisibility(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let option = SlabVisibility(rawValue: raw) else { return }
+        state.preferences.visibility = option
+        statusItem?.menu = buildMenu()
+    }
+
+    @objc private func refreshNow() {
+        Task { await state.refresh(); statusItem?.menu = buildMenu() }
+    }
+
+    // MARK: Settings
+
+    /// Hand-rolled rather than the `Settings` scene.
+    ///
+    /// `openSettings` and `SettingsLink` are documented no-ops for accessory (LSUIElement) apps
+    /// on macOS 26 — there is no foreground SwiftUI window for the action to anchor to. Owning
+    /// the window directly is both reliable and lets us restore the activation policy on close.
+    @objc func openSettings() {
+        if let existing = settingsWindow {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate(ignoringOtherApps: true)
+            existing.makeKeyAndOrderFront(nil)
+            return
+        }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 620, height: 470),
+            styleMask: [.titled, .closable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        window.title = "Muga Settings"
+        window.titlebarAppearsTransparent = false
+        window.isReleasedWhenClosed = false
+        window.center()
+        window.contentView = NSHostingView(rootView: SettingsRootView(state: state))
+        window.delegate = self
+        settingsWindow = window
+
+        // Briefly become a regular app so the window can take focus and appear in the Dock
+        // while it is open; the policy is restored when it closes.
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    // MARK: Panels
+
+    func rebuildPanels() {
         for panel in panels { panel.orderOut(nil) }
         panels.removeAll()
 
-        for screen in NotchGeometry.targetScreens(allDisplays: false) {
-            let placement = NotchGeometry.placement(for: screen)
+        guard state.preferences.visibility != .hidden else { return }
 
-            // The content needs to report its measured rect back to the panel that hosts it,
-            // and the panel needs the content to exist first. A box breaks the cycle without
-            // leaking: the closure holds the box, the box weakly holds the panel.
+        for screen in SlabGeometry.targetScreens(allDisplays: false) {
+            let placement = SlabGeometry.placement(for: screen, preferences: state.preferences)
+
+            // The content must report its measured rect to the panel that hosts it, and the
+            // panel needs content to exist first. A box breaks the cycle without a retain loop.
             let box = PanelBox()
-            let root = NotchRootView(state: state) { rect in
+            let root = OverlayRootView(state: state) { rect in
                 MainActor.assumeIsolated { box.panel?.updateInteractiveRect(rect) }
             }
-            let panel = NotchPanel(placement: placement, screen: screen, content: root)
+            let panel = OverlayPanel(placement: placement, content: root)
             box.panel = panel
 
             panel.hoverView.onHoverChange = { [weak self] inside in
                 MainActor.assumeIsolated { self?.handleHover(inside) }
+            }
+            panel.hoverView.onMouseMove = { [weak self, weak panel] point in
+                MainActor.assumeIsolated {
+                    guard let self, let panel, let container = panel.contentView else { return }
+                    // AppKit is bottom-left origin; the slab rect was measured top-left.
+                    let topDownY = container.bounds.height - point.y
+                    let provider = self.state.provider(atSlabY: topDownY)
+                    if provider != self.state.hoveredProvider {
+                        self.state.hoverProvider(provider)
+                    }
+                }
+            }
+            // Right-click works here even though the panel never becomes key: key status gates
+            // keyboard focus, not mouse delivery.
+            panel.hoverView.onRightClick = { [weak self, weak panel] location in
+                MainActor.assumeIsolated {
+                    guard let self, let panel, let view = panel.contentView else { return }
+                    self.buildMenu().popUp(positioning: nil,
+                                           at: view.convert(location, from: nil),
+                                           in: view)
+                }
             }
             panel.orderFrontRegardless()
             panels.append(panel)
@@ -81,45 +252,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func handleHover(_ inside: Bool) {
         hoverTask?.cancel()
-        if inside {
+        guard inside else {
+            // Asymmetric hysteresis: slower to hide than to show, so a stray exit event on the
+            // boundary between two rings does not flap the callout.
             hoverTask = Task { [weak self] in
-                try? await Task.sleep(for: Theme.hoverDelay)
-                guard !Task.isCancelled, let self else { return }
-                withAnimation(Theme.peek) { self.state.isHovering = true }
+                try? await Task.sleep(for: .milliseconds(260))
+                guard !Task.isCancelled else { return }
+                self?.state.dismissCallout()
             }
-        } else {
-            withAnimation(Theme.collapse) {
-                state.isHovering = false
-                state.isExpanded = false
-            }
+            return
         }
+    }
+}
+
+extension AppDelegate: NSWindowDelegate {
+    func windowWillClose(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === settingsWindow else { return }
+        settingsWindow = nil
+        // Back to being invisible.
+        NSApp.setActivationPolicy(.accessory)
     }
 }
 
 /// Breaks the content-needs-panel / panel-needs-content cycle without a retain loop.
 @MainActor
 final class PanelBox {
-    weak var panel: NotchPanel?
-}
-
-struct SettingsView: View {
-    let state: AppState
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Muga").font(.title2.weight(.semibold))
-            Text("See the line before you cross it.")
-                .foregroundStyle(.secondary)
-            Divider()
-            if let last = state.lastRefresh {
-                Text("Last read \(last.formatted(.dateTime.hour().minute().second()))")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Text("Reading local Claude Code transcripts only. No credentials are accessed.")
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(20)
-        .frame(width: 360)
-    }
+    weak var panel: OverlayPanel?
 }
