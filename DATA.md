@@ -167,3 +167,32 @@ Worth stating because it justifies several product decisions:
 - 1-hour ephemeral cache writes were 12.4M of 39.9M total writes, and they cost 1.6x the
   5-minute rate, so the split is real money rather than a rounding detail.
 - Thinking tokens were 2.67M of 7.72M output — about a third of output spend.
+
+## Codex: the same staleness pathology, in a different field
+
+Verified against the 59 rollout files on this machine. A real `token_count` event:
+
+```json
+{"timestamp":"2026-05-06T17:48:09.219Z","type":"event_msg",
+ "payload":{"type":"token_count","rate_limits":null,
+   "info":{"model_context_window":...,
+     "last_token_usage":{...},
+     "total_token_usage":{"input_tokens":0,"cached_input_tokens":0,
+                          "output_tokens":0,"reasoning_output_tokens":0,
+                          "total_tokens":73754}}}}
+```
+
+Two things to handle:
+
+1. **`rate_limits` is `null`** on older CLI builds and before the service has reported limits.
+   Its presence is the only route to a `.reported` (rather than estimated) percentage, so the
+   reader treats absence as normal and falls back rather than erroring.
+2. **Every component field is `0` while `total_tokens` is populated.** A reader that builds its
+   counts from the components reports zero usage for a session that clearly had some. When the
+   components sum to zero and the total does not, Muga attributes the whole total to input and
+   makes no attempt to invent a split.
+
+`total_token_usage` is cumulative per session, so only the newest event is read. Summing every
+event would multiply-count the entire conversation.
+
+`~/.codex/auth.json` exists (mode 600) and is deliberately never read.

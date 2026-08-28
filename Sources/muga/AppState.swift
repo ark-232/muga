@@ -32,6 +32,7 @@ final class AppState {
     var isIdle: Bool { !claude.isActive && !codex.isActive }
 
     private let claudeProvider = ClaudeProvider()
+    private let codexProvider = CodexProvider()
     private var refreshTask: Task<Void, Never>?
 
     /// Periodic refresh.
@@ -60,9 +61,15 @@ final class AppState {
         isRefreshing = true
         defer { isRefreshing = false }
 
-        let snap = await claudeProvider.snapshot()
+        // Both providers read independently; a failure or absence of one must not blank the
+        // other, so they are awaited as separate tasks rather than in sequence.
+        async let claudeSnap = claudeProvider.snapshot()
+        async let codexSnap = codexProvider.snapshot()
+        let (c, x) = await (claudeSnap, codexSnap)
+
         withAnimation(Theme.ringValue) {
-            claude = snap
+            claude = c
+            codex = x
         }
         lastRefresh = .now
     }

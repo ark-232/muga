@@ -24,6 +24,7 @@ let package = Package(
     products: [
         .library(name: "MugaKit", targets: ["MugaKit"]),
         .executable(name: "muga", targets: ["muga"]),
+        .executable(name: "muga-cli", targets: ["muga-cli"]),
     ],
     targets: [
         .target(
@@ -36,6 +37,11 @@ let package = Package(
             name: "muga",
             dependencies: ["MugaKit"],
             swiftSettings: appSettings
+        ),
+        .executableTarget(
+            name: "muga-cli",
+            dependencies: ["MugaKit"],
+            swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .testTarget(
             name: "MugaKitTests",
