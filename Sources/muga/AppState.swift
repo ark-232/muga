@@ -13,6 +13,14 @@ final class AppState {
     var claude = UsageSnapshot(provider: .claude)
     var codex = UsageSnapshot(provider: .codex)
 
+    /// The pointer is within the slab's hit region.
+    var isPointerInside = false
+
+    /// Collapsed to a sliver. Only ever true when the preference is on and nothing is pinned.
+    var isMinimized: Bool {
+        preferences.minimizeWhenIdle && !isPointerInside && detailProvider == nil
+    }
+
     /// Which ring the pointer is over, if any. Drives the callout.
     var hoveredProvider: Provider?
     /// Which ring was clicked, if any. Drives the expanded detail inside the callout.

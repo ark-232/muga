@@ -184,3 +184,60 @@ struct AnthropicOAuthTests {
         }
     }
 }
+
+@Suite("Statusline bridge")
+struct StatuslineBridgeTests {
+
+    /// Shape confirmed against the Claude Code 2.1.250 binary.
+    let payload = """
+    {"session_id":"abc-123","version":"2.1.250",
+     "model":{"id":"claude-opus-4-8","display_name":"Opus 4.8"},
+     "effort":{"level":"high"},
+     "rate_limits":{"five_hour":{"used_percentage":73,"resets_at":1786147200},
+                    "seven_day":{"used_percentage":41,"resets_at":1786500000}},
+     "context_window":{"total_input_tokens":120000,"total_output_tokens":8000,
+                       "context_window_size":200000,
+                       "current_usage":{"input_tokens":2,"output_tokens":495,
+                                        "cache_creation_input_tokens":7817,
+                                        "cache_read_input_tokens":45811},
+                       "used_percentage":64,"remaining_percentage":36}}
+    """
+
+    @Test("authoritative percentages are read straight from the payload")
+    func readsRateLimits() throws {
+        let r = try #require(StatuslineReading.parse(payload: Data(payload.utf8)))
+        #expect(abs((r.sessionFivePercent ?? 0) - 0.73) < 0.001)
+        #expect(abs((r.weeklyPercent ?? 0) - 0.41) < 0.001)
+        #expect(abs((r.contextUsedPercent ?? 0) - 0.64) < 0.001)
+        #expect(r.contextWindowSize == 200_000)
+        #expect(r.modelID == "claude-opus-4-8")
+        #expect(r.effort == "high")
+        let reset = try #require(r.sessionResetsAt)
+        #expect(abs(reset.timeIntervalSince1970 - 1_786_147_200) < 1)
+    }
+
+    /// `rate_limits` is absent for API-key users and for subscribers before the first API
+    /// response of a session. That is normal, not an error, and the context window is still
+    /// worth capturing.
+    @Test("a payload without rate_limits still yields context pressure")
+    func missingRateLimitsIsNormal() throws {
+        let json = #"{"session_id":"x","context_window":{"used_percentage":22,"context_window_size":200000}}"#
+        let r = try #require(StatuslineReading.parse(payload: Data(json.utf8)))
+        #expect(r.sessionFivePercent == nil)
+        #expect(abs((r.contextUsedPercent ?? 0) - 0.22) < 0.001)
+    }
+
+    @Test("a payload with nothing usable is discarded rather than stored")
+    func uselessPayloadDiscarded() {
+        #expect(StatuslineReading.parse(payload: Data(#"{"session_id":"x"}"#.utf8)) == nil)
+        #expect(StatuslineReading.parse(payload: Data("not json".utf8)) == nil)
+    }
+
+    @Test("a stale reading is not treated as current")
+    func stalenessRespected() {
+        var r = StatuslineReading(capturedAt: Date().addingTimeInterval(-3600))
+        r.sessionFivePercent = 0.5
+        #expect(!r.isFresh)
+        #expect(StatuslineReading(capturedAt: .now).isFresh)
+    }
+}

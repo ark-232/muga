@@ -7,17 +7,21 @@ public struct SessionBlock: Sendable, Hashable {
     public var tokens: TokenCounts
     public var costUSD: Double
     public var requestCount: Int
+    /// The API refused a request inside this window with 429. A direct observation that the
+    /// real ceiling is at or below this block's usage.
+    public var hitRateLimit: Bool = false
 
     public var isActive: Bool { Date() < end }
     public var timeRemaining: TimeInterval { max(0, end.timeIntervalSinceNow) }
 
     public init(start: Date, end: Date, tokens: TokenCounts = .zero,
-                costUSD: Double = 0, requestCount: Int = 0) {
+                costUSD: Double = 0, requestCount: Int = 0, hitRateLimit: Bool = false) {
         self.start = start
         self.end = end
         self.tokens = tokens
         self.costUSD = costUSD
         self.requestCount = requestCount
+        self.hitRateLimit = hitRateLimit
     }
 }
 
@@ -34,7 +38,7 @@ public enum SessionBlocks {
     /// A gap of a full window with no activity closes the current block; the next record opens
     /// a fresh one. Without the gap rule a single overnight pause would smear two days of work
     /// into one window.
-    public static func build(from records: [(date: Date, tokens: TokenCounts, cost: Double)]) -> [SessionBlock] {
+    public static func build(from records: [(date: Date, tokens: TokenCounts, cost: Double, limited: Bool)]) -> [SessionBlock] {
         let sorted = records.filter { $0.date != .distantPast }.sorted { $0.date < $1.date }
         guard !sorted.isEmpty else { return [] }
 
@@ -46,6 +50,7 @@ public enum SessionBlocks {
                 block.tokens += r.tokens
                 block.costUSD += r.cost
                 block.requestCount += 1
+                if r.limited { block.hitRateLimit = true }
                 current = block
             } else {
                 if let finished = current { blocks.append(finished) }
@@ -54,6 +59,7 @@ public enum SessionBlocks {
                 block.tokens = r.tokens
                 block.costUSD = r.cost
                 block.requestCount = 1
+                block.hitRateLimit = r.limited
                 current = block
             }
         }
@@ -72,61 +78,89 @@ public enum SessionBlocks {
     }
 }
 
-/// Infers "percent of limit" without a published ceiling.
+/// Infers the session ceiling without a published one.
 ///
-/// Anthropic does not publish per-plan token ceilings, so a sanctioned-sources build cannot know
-/// the true denominator. Rather than invent one, it is learned from the user's own history.
+/// # Why the first version produced "104% used"
 ///
-/// Two decisions make the resulting number useful rather than merely arithmetically defensible:
+/// It took the 90th percentile of past sessions as the ceiling. That is a *relative benchmark*,
+/// not a limit: a busier-than-usual session exceeds it by construction, and the UI then claimed
+/// the user was over a limit they had not reached. A percentage whose denominator is "your
+/// typical peak" cannot honestly be labelled "percent of limit used".
 ///
-/// 1. **Sessions are measured in `billableWeight`, not raw tokens.** Cache reads are a tenth the
-///    price and 96% of the volume; counting them at face value makes every session look enormous
-///    and the gauge meaningless.
-/// 2. **The ceiling is the 90th percentile of completed sessions, not the maximum.** Real history
-///    contains outliers — one observed session was 8x the next largest. Anchoring to the maximum
-///    pins every ordinary session near 5%, which is technically true and practically useless.
-///    p90 means a typical heavy session reads near full, which is the behaviour a gauge needs.
+/// # What replaces it
 ///
-/// Every value produced is tagged `.estimated`; none of this pretends to be server truth.
+/// This is a censored-observation problem, and the data contains both kinds:
+///
+/// * A window in which the API answered **429** is a *direct* observation — usage reached the
+///   real ceiling. The smallest such observation is the tightest upper bound we have.
+/// * A window that completed without a 429 is **right-censored** — it proves only that the
+///   ceiling is *at least* that high.
+///
+/// So: if the user has ever been rate-limited, the ceiling is the smallest usage at which that
+/// happened. Otherwise the best available statement is a lower bound — the largest session ever
+/// completed — and the honest reading of a session that reaches it is "at your known maximum",
+/// not "over the limit". `isCalibrated` reports which case we are in so the UI can say so.
 public struct LimitEstimator: Sendable {
-    /// Floor for the learned ceiling, so the first quiet session doesn't make 5% look like 90%.
+    /// Floor for the ceiling, so an initial quiet session does not read as nearly full.
     public static let minimumCeiling = 2_000_000
 
-    public var learnedCeiling: Int
+    public private(set) var ceiling: Int
+    /// True when a real 429 informed the ceiling. False means the ceiling is a lower bound.
+    public private(set) var isCalibrated: Bool
 
-    public init(learnedCeiling: Int = LimitEstimator.minimumCeiling) {
-        self.learnedCeiling = max(learnedCeiling, Self.minimumCeiling)
+    public init(ceiling: Int = LimitEstimator.minimumCeiling, isCalibrated: Bool = false) {
+        self.ceiling = max(ceiling, Self.minimumCeiling)
+        self.isCalibrated = isCalibrated
     }
 
-    /// Recomputes the ceiling from completed sessions.
-    ///
-    /// Deliberately not monotonic: if the user's habits get lighter the gauge should follow them
-    /// down, or a single historic marathon would suppress the reading forever.
     public mutating func learn(from blocks: [SessionBlock]) {
-        let completed = blocks.filter { !$0.isActive }.map(\.tokens.billableWeight).sorted()
+        let completed = blocks.filter { !$0.isActive }
         guard !completed.isEmpty else { return }
-        learnedCeiling = max(Self.percentile(completed, 0.9), Self.minimumCeiling)
-    }
 
-    /// Linear-interpolated percentile over a sorted array.
-    static func percentile(_ sorted: [Int], _ p: Double) -> Int {
-        guard !sorted.isEmpty else { return 0 }
-        guard sorted.count > 1 else { return sorted[0] }
-        let position = p * Double(sorted.count - 1)
-        let lower = Int(position.rounded(.down))
-        let upper = min(lower + 1, sorted.count - 1)
-        let weight = position - Double(lower)
-        return Int(Double(sorted[lower]) * (1 - weight) + Double(sorted[upper]) * weight)
+        let weights = completed.map(\.tokens.billableWeight).sorted()
+        let median = weights[weights.count / 2]
+
+        // Direct observations beat inference — but not every 429 is a plan limit.
+        //
+        // A 429 that arrives while usage is around your normal level is far more likely a
+        // transient service throttle than your quota; treating it as the ceiling would peg the
+        // gauge near full permanently. Only refusals that happened during a genuinely heavy
+        // window are admitted as evidence. (529 is service overload and is never admitted at
+        // all — it says nothing about the user's quota.)
+        let credible = completed
+            .filter { $0.hitRateLimit && $0.tokens.billableWeight >= median }
+            .map(\.tokens.billableWeight)
+
+        // The *smallest* credible refusal is the tightest upper bound: anything larger only
+        // confirms it.
+        if let observed = credible.min(), observed > 0 {
+            ceiling = max(observed, Self.minimumCeiling)
+            isCalibrated = true
+            return
+        }
+
+        // No 429 on record. Every completed session is a lower bound, so take the largest —
+        // that way the gauge only reaches full when the user matches their own record, and
+        // never claims they exceeded a limit that has never actually been hit.
+        let largest = completed.map(\.tokens.billableWeight).max() ?? 0
+        ceiling = max(largest, Self.minimumCeiling)
+        isCalibrated = false
     }
 
     public func window(for block: SessionBlock?) -> UsageWindow {
+        // A calibrated ceiling came from a real refusal, so the number is a genuine share of a
+        // measured limit. An uncalibrated one is only a comparison against the user's own
+        // heaviest session and must not be presented as a limit.
+        let basis: Confidence = isCalibrated ? .calibrated : .relative
         guard let block else {
-            return UsageWindow(kind: .session, utilization: 0, resetsAt: nil, confidence: .estimated)
+            return UsageWindow(kind: .session, utilization: 0, resetsAt: nil, confidence: basis)
         }
-        let u = Double(block.tokens.billableWeight) / Double(learnedCeiling)
+        // Clamped to 1. Without a calibrated ceiling there is no honest way to report "over",
+        // and with one, being over is impossible by definition — the request would have failed.
+        let raw = Double(block.tokens.billableWeight) / Double(ceiling)
         return UsageWindow(kind: .session,
-                           utilization: min(u, 1.5),
+                           utilization: min(raw, 1.0),
                            resetsAt: block.end,
-                           confidence: .estimated)
+                           confidence: basis)
     }
 }

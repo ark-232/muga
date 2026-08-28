@@ -82,6 +82,18 @@ public struct Insights: Codable, Sendable, Hashable {
     /// Total turns considered, so shares can be sanity-checked.
     public var turns: Int = 0
 
+    /// Token burn per bucket over the recent past, oldest first. Feeds the sparkline: the
+    /// shape answers "am I burning harder than a moment ago" without needing a number.
+    public var burnSeries: [Double] = []
+
+    /// Cost incurred inside the current 5-hour window.
+    public var sessionCostUSD: Double = 0
+
+    /// How full the running session's context window is, straight from Claude Code. Nothing
+    /// else surfaces this, and it is the thing that actually triggers a compaction.
+    public var contextUsedPercent: Double?
+    public var contextWindowSize: Int?
+
     public init() {}
 
     /// Headline lines for the UI, already ranked by how much they matter.
@@ -112,6 +124,9 @@ public struct Insights: Codable, Sendable, Hashable {
         if webSearches + webFetches > 0 {
             out.append("\(webSearches + webFetches) server-side web calls, billed separately from tokens.")
         }
+        if let ctx = contextUsedPercent, ctx > 0.7 {
+            out.append("Context window is \(Format.percent(ctx)) full; a compaction is close.")
+        }
         if let branch = byBranch.first, byBranch.count > 1, branch.costUSD > 0 {
             out.append("Branch \(branch.name) cost \(Format.money(branch.costUSD)).")
         }
@@ -131,6 +146,27 @@ public struct Insights: Codable, Sendable, Hashable {
 
 /// Builds `Insights` from deduplicated records.
 public enum InsightBuilder {
+
+    /// Buckets recent activity for the sparkline.
+    ///
+    /// Fixed-width buckets across a fixed lookback, so the bars always mean the same span of
+    /// time. Empty buckets are kept rather than dropped — a gap in work is information, and
+    /// compressing it out would make an idle hour look like a busy one.
+    public static func burnSeries(records: [TranscriptRecord],
+                                  buckets: Int = 14,
+                                  span: TimeInterval = 5 * 3600) -> [Double] {
+        let now = Date()
+        let start = now.addingTimeInterval(-span)
+        let width = span / Double(buckets)
+        var series = [Double](repeating: 0, count: buckets)
+
+        for r in records where r.timestamp >= start {
+            let offset = r.timestamp.timeIntervalSince(start)
+            let index = min(buckets - 1, max(0, Int(offset / width)))
+            series[index] += Double(r.tokens.billableWeight)
+        }
+        return series
+    }
 
     public static func build(records: [TranscriptRecord],
                              projects: [String: String] = [:],
@@ -192,6 +228,15 @@ public enum InsightBuilder {
             thinkingCost += pricing.cost(of: slice, model: r.modelID)
         }
         out.thinkingCostUSD = thinkingCost
+
+        out.burnSeries = burnSeries(records: records)
+
+        // Cost inside the current 5-hour window, which is the number that actually answers
+        // "what is this session costing me".
+        let windowStart = Date().addingTimeInterval(-5 * 3600)
+        out.sessionCostUSD = records
+            .filter { $0.timestamp >= windowStart }
+            .reduce(0) { $0 + pricing.cost(of: $1.tokens, model: $1.modelID) }
 
         out.byAgent = agents.values.sorted { $0.costUSD > $1.costUSD }
         out.bySkill = skills.values.sorted { $0.costUSD > $1.costUSD }

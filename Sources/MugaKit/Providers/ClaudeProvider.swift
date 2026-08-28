@@ -59,7 +59,8 @@ public struct ClaudeProvider: Sendable {
         let priced = records.map {
             (date: $0.timestamp,
              tokens: $0.tokens,
-             cost: pricing.cost(of: $0.tokens, model: $0.modelID))
+             cost: pricing.cost(of: $0.tokens, model: $0.modelID),
+             limited: $0.apiErrorStatus == "429")
         }
         let blocks = SessionBlocks.build(from: priced)
         var est = estimator
@@ -73,11 +74,11 @@ public struct ClaudeProvider: Sendable {
         let weekTokens = records.reduce(into: TokenCounts.zero) { $0 += $1.tokens }
         // A week nominally holds ~14 five-hour windows; 12 allows for the fact that nobody
         // works every one of them. Same weighted basis as the session gauge.
-        let weeklyCeiling = Double(est.learnedCeiling) * 12
+        let weeklyCeiling = Double(est.ceiling) * 12
         windows.append(UsageWindow(kind: .weekly,
-                                   utilization: min(Double(weekTokens.billableWeight) / weeklyCeiling, 1.5),
+                                   utilization: min(Double(weekTokens.billableWeight) / weeklyCeiling, 1.0),
                                    resetsAt: nextWeeklyReset(),
-                                   confidence: .estimated))
+                                   confidence: .relative))
 
         // Opus carries its own weekly allowance, so it gets its own bar.
         let opusTokens = records
@@ -85,9 +86,25 @@ public struct ClaudeProvider: Sendable {
             .reduce(into: TokenCounts.zero) { $0 += $1.tokens }
         if opusTokens.total > 0 {
             windows.append(UsageWindow(kind: .weeklyOpus,
-                                       utilization: min(Double(opusTokens.billableWeight) / weeklyCeiling, 1.5),
+                                       utilization: min(Double(opusTokens.billableWeight) / weeklyCeiling, 1.0),
                                        resetsAt: nextWeeklyReset(),
-                                       confidence: .estimated))
+                                       confidence: .relative))
+        }
+
+        // Claude Code's own parsed figures beat everything else, and cost nothing to get: a
+        // statusline command is a first-party extension point, so this involves no credential
+        // and no undocumented endpoint. When a fresh reading exists the estimator is bypassed
+        // entirely and the windows are marked `.reported`.
+        if let live = StatuslineReading.load(), live.isFresh {
+            func replace(_ kind: UsageWindow.Kind, _ value: Double?, _ reset: Date?) {
+                guard let value else { return }
+                let w = UsageWindow(kind: kind, utilization: min(value, 1.0),
+                                    resetsAt: reset, confidence: .reported)
+                if let i = windows.firstIndex(where: { $0.kind == kind }) { windows[i] = w }
+                else { windows.append(w) }
+            }
+            replace(.session, live.sessionFivePercent, live.sessionResetsAt)
+            replace(.weekly, live.weeklyPercent, live.weeklyResetsAt)
         }
 
         // Server-reported figures replace the inferred ones window for window. Anything the
@@ -122,6 +139,10 @@ public struct ClaudeProvider: Sendable {
                                      isActive: live)
         snapshot.insights = InsightBuilder.build(records: records, pricing: pricing,
                                                  toolErrors: scan.toolErrors)
+        if let live = StatuslineReading.load(), live.isFresh {
+            snapshot.insights.contextUsedPercent = live.contextUsedPercent
+            snapshot.insights.contextWindowSize = live.contextWindowSize
+        }
         return snapshot
     }
 

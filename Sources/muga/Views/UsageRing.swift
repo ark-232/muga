@@ -39,12 +39,16 @@ struct UsageRing: View {
                         style: StrokeStyle(lineWidth: lineWidth, lineCap: .round,
                                            dash: confidence.isExact ? [] : [0.5, 6]))
 
-            // The glow sits under the arc, not over it, so the stroke stays crisp.
-            if !reduceTransparency {
+            // Glow, under the arc so the stroke stays crisp.
+            //
+            // Blur is held at or below the stroke width: a wide diffuse blur reads as a shadow
+            // bolted on, a tight one reads as light coming off the stroke. It is also gated on
+            // severity rather than drawn always — if every badge glows, nothing reads as hot.
+            if !reduceTransparency, utilization >= 0.75 {
                 arcShape
                     .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                    .blur(radius: lineWidth * 1.1)
-                    .opacity(0.85)
+                    .blur(radius: lineWidth * 0.75)
+                    .opacity(0.30 + 0.25 * min(1, (utilization - 0.75) / 0.25))
             }
             arcShape
                 .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
@@ -86,21 +90,26 @@ struct RingGroup: View {
     let provider: Provider
     let window: UsageWindow?
     let isActive: Bool
+    /// Two providers share the column, so each ring gives up some size.
+    var compact: Bool = false
+
+    private var outer: CGFloat { compact ? Theme.ringOuter * 0.8 : Theme.ringOuter }
 
     private var utilization: Double { window?.utilization ?? 0 }
-    private var confidence: Confidence { window?.confidence ?? .estimated }
+    private var confidence: Confidence { window?.confidence ?? .relative }
 
     var body: some View {
         VStack(spacing: Theme.percentGap) {
             UsageRing(provider: provider,
                       utilization: utilization,
                       confidence: confidence,
+                      outer: outer,
                       isActive: isActive)
             // SF Pro, not Rounded: rounded terminals cost the stroke contrast that separates
             // 3/8/6/9 at 13pt, which is the opposite of what a glanceable readout needs.
             // Weight is the third severity channel.
             Text(label)
-                .font(.system(size: Theme.percentFont,
+                .font(.system(size: compact ? Theme.percentFont - 1 : Theme.percentFont,
                               weight: Theme.percentWeight(for: utilization)))
                 .monospacedDigit()
                 .contentTransition(.numericText(value: utilization))

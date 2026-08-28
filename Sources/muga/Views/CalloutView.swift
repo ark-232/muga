@@ -56,8 +56,17 @@ struct CalloutView: View {
                           tailY: tailY,
                           onLeading: tailOnLeading)
                 .fill(Theme.calloutFill)
-                .shadow(color: .black.opacity(0.5),  radius: 4,  y: 2)
-                .shadow(color: .black.opacity(0.32), radius: 18, y: 10)
+                // A tight contact shadow is what actually sells "floating" on a dark ground;
+                // the soft one alone just disappears into the black.
+                .shadow(color: .black.opacity(0.90), radius: 2,  y: 1)
+                .shadow(color: .black.opacity(0.55), radius: 24, y: 8)
+                .overlay {
+                    CalloutBubble(cornerRadius: Theme.calloutCorner,
+                                  tailWidth: Theme.calloutTailWidth,
+                                  tailY: tailY,
+                                  onLeading: tailOnLeading)
+                        .stroke(Theme.hairline, lineWidth: 0.75)
+                }
         }
         .geometryGroup()
     }

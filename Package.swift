@@ -25,6 +25,7 @@ let package = Package(
         .library(name: "MugaKit", targets: ["MugaKit"]),
         .executable(name: "muga", targets: ["muga"]),
         .executable(name: "muga-cli", targets: ["muga-cli"]),
+        .executable(name: "muga-statusline", targets: ["muga-statusline"]),
     ],
     targets: [
         .target(
@@ -40,6 +41,11 @@ let package = Package(
         ),
         .executableTarget(
             name: "muga-cli",
+            dependencies: ["MugaKit"],
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        .executableTarget(
+            name: "muga-statusline",
             dependencies: ["MugaKit"],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),

@@ -175,78 +175,123 @@ struct SlabPane: View {
 
 /// A to-scale mock of the display with the slab drawn where it will actually sit.
 ///
-/// Drawn at preview metrics rather than the real view under `.scaleEffect`: materials, corner
-/// radii and shadows do not scale coherently, which is why scaled previews look subtly wrong.
-/// The bezel matters — without it the preview reads as an abstract diagram instead of a screen.
+/// Proportions are taken from the **actual attached screen**, not invented. A MacBook Pro 14"
+/// is 1512x982pt — an aspect of 1.539:1 — and drawing a preview at whatever shape the container
+/// happens to be makes the mock read as a generic rectangle rather than as the user's Mac. The
+/// notch is drawn at its real relative width too (185pt of 1512, about 12%).
 struct DisplayPreview: View {
     @Bindable var state: AppState
 
+    /// Aspect and notch proportions of the screen this window is on, with a 14" MacBook Pro as
+    /// the fallback when no screen can be read.
+    private var screenAspect: CGFloat {
+        guard let s = NSScreen.main, s.frame.height > 0 else { return 1512.0 / 982.0 }
+        return s.frame.width / s.frame.height
+    }
+
+    private var notchWidthFraction: CGFloat {
+        guard let s = NSScreen.main, s.frame.width > 0,
+              let left = s.auxiliaryTopLeftArea, let right = s.auxiliaryTopRightArea
+        else { return 185.0 / 1512.0 }
+        return max(0, (right.minX - left.maxX)) / s.frame.width
+    }
+
+    private var hasNotch: Bool { (NSScreen.main?.safeAreaInsets.top ?? 0) > 0 }
+
+    /// Menu bar height as a fraction of screen height (32 of 982 on this hardware).
+    private var menuBarFraction: CGFloat {
+        guard let s = NSScreen.main, s.frame.height > 0 else { return 32.0 / 982.0 }
+        let bar = s.safeAreaInsets.top > 0 ? s.safeAreaInsets.top : 24
+        return bar / s.frame.height
+    }
+
     var body: some View {
         GroupBox {
-            GeometryReader { geo in
-                let inset: CGFloat = 10
-                let screen = CGRect(x: inset, y: inset,
-                                    width: geo.size.width - inset * 2,
-                                    height: geo.size.height - inset * 2)
-                ZStack {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Color(white: 0.10))
-                        .frame(width: screen.width, height: screen.height)
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .strokeBorder(.quaternary, lineWidth: 1)
-                        }
-                        .shadow(color: .black.opacity(0.25), radius: 3, y: 2)
-
-                    // Menu bar and notch, for orientation.
-                    VStack(spacing: 0) {
-                        ZStack {
-                            Rectangle().fill(Color.white.opacity(0.10))
-                            Capsule()
-                                .fill(Color.black)
-                                .frame(width: screen.width * 0.15, height: 8)
-                        }
-                        .frame(height: 8)
-                        Spacer(minLength: 0)
-                    }
-                    .frame(width: screen.width, height: screen.height)
-                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-
-                    slab(in: screen)
-                }
-                .frame(width: geo.size.width, height: geo.size.height)
+            VStack(spacing: 8) {
+                screen
+                    .aspectRatio(screenAspect, contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+                Text(caption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            .frame(height: 128)
+            .padding(.vertical, 4)
+        }
+    }
+
+    private var caption: String {
+        if state.preferences.visibility == .hidden { return "Menu bar only" }
+        return state.preferences.edge.label
+    }
+
+    private var screen: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            let radius = w * 0.035          // display corner radius, proportional
+            let barHeight = max(3, h * menuBarFraction)
+
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(Color(white: 0.09))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .strokeBorder(.quaternary, lineWidth: 1)
+                    }
+                    .shadow(color: .black.opacity(0.28), radius: 4, y: 2)
+
+                // Menu bar, with the physical notch cut into it when the Mac has one.
+                ZStack {
+                    Rectangle().fill(Color.white.opacity(0.09))
+                        .frame(height: barHeight)
+                    if hasNotch {
+                        HStack {
+                            Spacer()
+                            UnevenRoundedRectangle(
+                                cornerRadii: .init(bottomLeading: barHeight * 0.35,
+                                                   bottomTrailing: barHeight * 0.35),
+                                style: .continuous)
+                                .fill(Color.black)
+                                .frame(width: w * notchWidthFraction, height: barHeight)
+                            Spacer()
+                        }
+                    }
+                }
+                .frame(width: w, height: barHeight)
+
+                slab(width: w, height: h, barHeight: barHeight)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         }
     }
 
     @ViewBuilder
-    private func slab(in screen: CGRect) -> some View {
+    private func slab(width w: CGFloat, height h: CGFloat, barHeight: CGFloat) -> some View {
         if state.preferences.visibility != .hidden {
-            let w: CGFloat = 12
-            let h: CGFloat = 52
+            // Slab drawn at its true proportion of the screen: 58pt wide on a 1512pt display.
+            let sw = max(6, w * (Theme.slabWidth / 1512))
+            let sh = max(20, h * (202.0 / 982.0))
             let mirrored = state.preferences.edge == .leftEdge
             let fraction = state.preferences.verticalOffset / 260
             let y: CGFloat = {
                 switch state.preferences.edge {
-                case .besideNotch: 8 + h / 2
-                default: screen.height / 2 - CGFloat(fraction) * (screen.height / 2 - h / 2 - 6)
+                case .besideNotch: barHeight + sh / 2
+                default: h / 2 - CGFloat(fraction) * (h / 2 - sh / 2 - 4)
                 }
             }()
             let x: CGFloat = {
                 switch state.preferences.edge {
-                case .leftEdge:    w / 2
-                case .rightEdge:   screen.width - w / 2
-                case .besideNotch: screen.width * 0.72
+                case .leftEdge:    sw / 2
+                case .rightEdge:   w - sw / 2
+                case .besideNotch: w / 2 + w * notchWidthFraction / 2 + sw
                 }
             }()
 
-            EdgeSlab(edgeRadius: 5, leadingRadius: 6)
+            EdgeSlab(edgeRadius: sw * 0.5, leadingRadius: sw * 0.48)
                 .fill(Color.black)
-                .frame(width: w, height: h)
+                .frame(width: sw, height: sh)
                 .scaleEffect(x: mirrored ? -1 : 1, y: 1)
-                .position(x: screen.minX + x,
-                          y: screen.minY + min(max(y, h / 2 + 8), screen.height - h / 2))
+                .position(x: x, y: min(max(y, sh / 2 + barHeight), h - sh / 2))
                 .animation(.snappy(duration: 0.28), value: state.preferences.edge)
                 .animation(.snappy(duration: 0.28), value: state.preferences.verticalOffset)
         }
@@ -418,10 +463,8 @@ struct AboutPane: View {
     var body: some View {
         VStack(spacing: 12) {
             Spacer()
-            EdgeSlab(edgeRadius: 14, leadingRadius: 16)
-                .fill(Color.black)
-                .frame(width: 44, height: 96)
-                .shadow(color: .black.opacity(0.3), radius: 10, x: -3, y: 5)
+            MugaIcon(size: 108)
+                .shadow(color: .black.opacity(0.28), radius: 12, y: 6)
 
             VStack(spacing: 3) {
                 Text("Muga").font(.system(size: 20, weight: .semibold))

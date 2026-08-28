@@ -34,10 +34,27 @@ public enum Provider: String, Codable, Sendable, CaseIterable, Hashable {
 public enum Confidence: String, Codable, Sendable, Hashable {
     /// Server-reported. Matches what `/usage` or `/status` would print.
     case reported
-    /// Locally derived from token burn. Directionally right, not authoritative.
-    case estimated
+    /// Derived locally against a ceiling calibrated by an observed rate-limit refusal. The
+    /// denominator is a real, measured limit rather than a guess.
+    case calibrated
+    /// Derived locally against the largest session on record, which is only a LOWER BOUND on
+    /// the real ceiling. This number answers "how does this compare to my heaviest session",
+    /// not "how much of my limit is gone", and must be labelled accordingly.
+    case relative
 
     public var isExact: Bool { self == .reported }
+
+    /// Whether the value can honestly be called a percentage of a limit.
+    public var isAgainstRealLimit: Bool { self != .relative }
+
+    /// What the number is measured against, for the UI to say out loud.
+    public var basis: String {
+        switch self {
+        case .reported:   "reported by the provider"
+        case .calibrated: "against the limit you last hit"
+        case .relative:   "against your heaviest session"
+        }
+    }
 }
 
 /// Raw token counts for a span of work.

@@ -17,6 +17,13 @@ struct OverlayRootView: View {
     /// Distance from the callout's top edge to its tail tip.
     private let tailInset: CGFloat = 34
 
+    /// Union of the slab and, when a detail is pinned, the callout.
+    ///
+    /// AppKit hit-testing is driven by this rect. If it covers only the slab then the callout
+    /// is transparent to the window server, which means a scroll wheel over it goes to whatever
+    /// is behind — so a scrollable detail could never actually be scrolled.
+    @State private var calloutRect: CGRect = .zero
+
     private var edge: SlabEdge { state.preferences.edge }
 
     /// Where the slab sits inside the panel.
@@ -35,12 +42,53 @@ struct OverlayRootView: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.clear
-            slab
-            callout
+            if state.isMinimized {
+                sliver.transition(.opacity)
+            } else {
+                slab
+                    // Content arrives after the container has settled rather than with it,
+                    // which is what separates an expensive-feeling reveal from a cheap one.
+                    .transition(.opacity.animation(Theme.contentReveal))
+                callout
+            }
         }
+        .animation(state.isMinimized ? Theme.retract : Theme.reveal, value: state.isMinimized)
         .coordinateSpace(name: "root")
         .opacity(state.shouldShowSlab ? 1 : 0)
         .animation(Theme.collapse, value: state.shouldShowSlab)
+    }
+
+    /// Publishes the region AppKit should treat as interactive.
+    private func publishInteractive() {
+        let base = state.slabRect
+        guard base != .zero else { return }
+        let region = state.detailProvider != nil && calloutRect != .zero
+            ? base.union(calloutRect)
+            : base
+        onSlabRect(region)
+    }
+
+    /// The collapsed sliver: a thin bar carrying only the severity colour.
+    ///
+    /// Never zero-width. The genre keeps a permanently visible silhouette because a purely
+    /// invisible hover target is undiscoverable — the user has no way to remember it is there.
+    private var sliver: some View {
+        let headline = state.orderedProviders.first.map { state.snapshot(for: $0) }
+        let utilization = headline?.headlineWindow?.utilization ?? 0
+
+        return EdgeSlab(edgeRadius: 12, leadingRadius: 10)
+            .fill(Theme.slabFill)
+            .overlay {
+                Capsule()
+                    .fill(Theme.headroomColor(utilization))
+                    .frame(width: 2.5)
+                    .padding(.vertical, 16)
+                    .padding(.trailing, 3)
+                    .opacity(headline?.isActive == true ? 0.95 : 0.4)
+            }
+            .scaleEffect(x: edge == .leftEdge ? -1 : 1, y: 1)
+            .frame(width: Theme.sliverWidth, height: 86)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: slabAlignment)
     }
 
     private var slab: some View {
@@ -48,8 +96,10 @@ struct OverlayRootView: View {
             .background {
                 GeometryReader { geo in
                     Color.clear.onChange(of: geo.frame(in: .named("root")), initial: true) { _, rect in
-                        onSlabRect(rect)
-                        MainActor.assumeIsolated { state.slabRect = rect }
+                        MainActor.assumeIsolated {
+                            state.slabRect = rect
+                            publishInteractive()
+                        }
                     }
                 }
             }
@@ -77,16 +127,27 @@ struct OverlayRootView: View {
                         tailY: tailInset,
                         tailOnLeading: onLeftEdge)
                 .frame(width: width, alignment: .topLeading)
+                .background {
+                    GeometryReader { geo in
+                        Color.clear.onChange(of: geo.frame(in: .named("root")), initial: true) { _, rect in
+                            MainActor.assumeIsolated {
+                                calloutRect = rect
+                                publishInteractive()
+                            }
+                        }
+                    }
+                }
                 .offset(x: x, y: max(0, state.slabRect.minY + anchor - tailInset))
                 .transition(
                     .scale(scale: 0.9, anchor: onLeftEdge ? .leading : .trailing)
                     .combined(with: .opacity)
                     .combined(with: .offset(x: onLeftEdge ? -14 : 14))
                 )
-                // A hover peek must never intercept the pointer, or moving toward it would
-                // read as leaving the slab and it would close under the cursor. A pinned
-                // detail is the opposite: the user is going to move onto it to read it.
+                // A hover peek must never intercept the pointer, or moving toward it would read
+                // as leaving the slab and it would close under the cursor. A pinned detail is
+                // the opposite: the user moves onto it to read and scroll it.
                 .allowsHitTesting(state.detailProvider != nil)
+                .onChange(of: state.detailProvider) { _, _ in publishInteractive() }
         }
     }
 }

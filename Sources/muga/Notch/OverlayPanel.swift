@@ -97,8 +97,11 @@ final class HoverTrackingView: NSView {
     private func rebuild() {
         if let a = area { removeTrackingArea(a) }
         guard !trackedRect.isEmpty else { return }
+        // NOT .inVisibleRect. That option makes AppKit ignore the supplied rect and track the
+        // view's whole visible bounds — here the entire panel, which is far wider than the
+        // slab — so hover fired while the pointer was still nowhere near it.
         let a = NSTrackingArea(rect: trackedRect,
-                               options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+                               options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways],
                                owner: self)
         addTrackingArea(a)
         area = a

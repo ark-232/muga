@@ -11,6 +11,28 @@ import MugaKit
 @MainActor
 enum PreviewRender {
 
+    /// Renders the full iconset Apple requires, ready for `iconutil`.
+    ///
+    /// Each size is rendered at its own scale rather than downsampling one master, because a
+    /// stroke tuned at 512pt turns to mush at 16pt. Apple redraws symbols per optical size for
+    /// the same reason.
+    static func exportIconSet(into directory: String) {
+        let dir = URL(fileURLWithPath: directory)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let variants: [(CGFloat, CGFloat, String)] = [
+            (16, 1, "icon_16x16"),      (16, 2, "icon_16x16@2x"),
+            (32, 1, "icon_32x32"),      (32, 2, "icon_32x32@2x"),
+            (128, 1, "icon_128x128"),   (128, 2, "icon_128x128@2x"),
+            (256, 1, "icon_256x256"),   (256, 2, "icon_256x256@2x"),
+            (512, 1, "icon_512x512"),   (512, 2, "icon_512x512@2x"),
+        ]
+        for (size, scale, name) in variants {
+            write(MugaIcon(size: size), to: dir.appending(path: "\(name).png"), scale: scale)
+        }
+        print("wrote \(variants.count) icon sizes")
+    }
+
     static func run(into directory: String) {
         let dir = URL(fileURLWithPath: directory)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -20,6 +42,7 @@ enum PreviewRender {
         write(calloutSheet, to: dir.appending(path: "callout.png"), scale: 2)
         write(rampSheet, to: dir.appending(path: "ramp.png"), scale: 3)
         write(sparkVariants, to: dir.appending(path: "sparks.png"), scale: 4)
+        write(iconSheet, to: dir.appending(path: "icon.png"), scale: 2)
         print("rendered into \(dir.path)")
     }
 
@@ -83,9 +106,9 @@ enum PreviewRender {
             provider: .claude,
             windows: [
                 UsageWindow(kind: .session, utilization: 0.73,
-                            resetsAt: Date().addingTimeInterval(51 * 60), confidence: .estimated),
+                            resetsAt: Date().addingTimeInterval(51 * 60), confidence: .relative),
                 UsageWindow(kind: .weekly, utilization: 0.07,
-                            resetsAt: Date().addingTimeInterval(9 * 3600), confidence: .estimated),
+                            resetsAt: Date().addingTimeInterval(9 * 3600), confidence: .relative),
             ],
             models: [ModelUsage(modelID: "claude-opus-4-8",
                                 tokens: TokenCounts(input: 2, output: 495,
@@ -167,6 +190,24 @@ enum PreviewRender {
         }
         .padding(24)
         .background(Color.black)
+    }
+
+    /// The icon at the sizes that decide whether it works, on both grounds.
+    private static var iconSheet: some View {
+        VStack(spacing: 20) {
+            ForEach([Color(white: 0.92), Color(white: 0.12)], id: \.self) { ground in
+                HStack(alignment: .center, spacing: 20) {
+                    ForEach([16.0, 32.0, 64.0, 128.0, 256.0], id: \.self) { s in
+                        MugaIcon(size: s)
+                    }
+                }
+                .padding(18)
+                .background(ground)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+        }
+        .padding(22)
+        .background(Color(white: 0.55))
     }
 
     private static func write(_ view: some View, to url: URL, scale: CGFloat) {

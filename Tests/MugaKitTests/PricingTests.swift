@@ -79,42 +79,99 @@ struct PricingTests {
 @Suite("Limit estimation")
 struct LimitEstimatorTests {
 
-    @Test("percentile interpolates rather than snapping to a sample")
-    func percentileMath() {
-        let xs = [10, 20, 30, 40, 50]
-        #expect(LimitEstimator.percentile(xs, 0.0) == 10)
-        #expect(LimitEstimator.percentile(xs, 1.0) == 50)
-        #expect(LimitEstimator.percentile(xs, 0.5) == 30)
-        #expect(LimitEstimator.percentile([42], 0.9) == 42)
-        #expect(LimitEstimator.percentile([], 0.9) == 0)
+    private func block(_ weight: Int, hoursAgo: Double, limited: Bool = false) -> SessionBlock {
+        let start = Date().addingTimeInterval(-hoursAgo * 3600)
+        return SessionBlock(start: start,
+                            end: start.addingTimeInterval(SessionBlocks.duration),
+                            tokens: TokenCounts(input: weight),
+                            hitRateLimit: limited)
     }
 
-    /// The real failure this guards against: one 8x outlier session in the observed history
-    /// pinned every ordinary session at ~5% when the ceiling was the maximum.
-    @Test("a single outlier session does not suppress the gauge")
-    func outlierDoesNotDominate() {
-        let now = Date()
-        func block(_ weight: Int, hoursAgo: Double) -> SessionBlock {
-            let start = now.addingTimeInterval(-hoursAgo * 3600)
-            return SessionBlock(start: start,
-                                end: start.addingTimeInterval(SessionBlocks.duration),
-                                tokens: TokenCounts(input: weight))
-        }
-        // Twelve ordinary sessions and one marathon, all completed.
-        var blocks = (1...12).map { block(10_000_000, hoursAgo: Double($0) * 24 + 48) }
-        blocks.append(block(80_000_000, hoursAgo: 400))
-
+    /// The bug this replaces: a p90 ceiling made any heavier-than-usual session read "104%
+    /// used", asserting the user was past a limit they had not reached.
+    @Test("an unusually heavy session never reports above 100%")
+    func neverExceedsFull() {
         var est = LimitEstimator()
-        est.learn(from: blocks)
+        est.learn(from: (1...10).map { block(10_000_000, hoursAgo: Double($0) * 24 + 48) })
 
-        // The ceiling tracks ordinary sessions, not the marathon.
-        #expect(est.learnedCeiling < 40_000_000)
-        #expect(est.learnedCeiling >= 10_000_000)
+        // Twice the largest session ever completed.
+        let monster = block(20_000_000, hoursAgo: 0)
+        let w = est.window(for: monster)
+        #expect(w.utilization <= 1.0)
+        #expect(w.percent <= 100)
+    }
 
-        let current = block(10_000_000, hoursAgo: 0)
-        let w = est.window(for: current)
-        #expect(w.utilization > 0.5, "a typical session should read as substantial, not ~5%")
-        #expect(w.confidence == .estimated)
+    /// A real 429 during a heavy window is a direct observation of the ceiling and beats any
+    /// inference. The smallest such refusal is the tightest bound.
+    @Test("a rate-limit observation calibrates the ceiling")
+    func rateLimitCalibrates() {
+        var est = LimitEstimator()
+        est.learn(from: [
+            block(10_000_000, hoursAgo: 300),
+            block(12_000_000, hoursAgo: 250),
+            block(40_000_000, hoursAgo: 200),                  // big, but never refused
+            block(24_000_000, hoursAgo: 100, limited: true),   // refused, and above median
+            block(30_000_000, hoursAgo: 60,  limited: true),
+        ])
+        #expect(est.isCalibrated)
+        #expect(est.ceiling == 24_000_000)
+
+        let w = est.window(for: block(12_000_000, hoursAgo: 0))
+        #expect(abs(w.utilization - 0.5) < 0.01)
+    }
+
+    /// Not every 429 is a plan limit. One that arrives during an ordinary-sized window is far
+    /// more likely a transient service throttle, and treating it as the ceiling would peg the
+    /// gauge near full forever.
+    @Test("a rate limit during a light session is ignored as a transient throttle")
+    func transientThrottleIgnored() {
+        var est = LimitEstimator()
+        est.learn(from: [
+            block(1_000_000, hoursAgo: 300, limited: true),    // tiny window, refused
+            block(20_000_000, hoursAgo: 200),
+            block(22_000_000, hoursAgo: 100),
+            block(24_000_000, hoursAgo: 50),
+        ])
+        #expect(!est.isCalibrated, "a refusal well below typical usage is not evidence of a limit")
+        #expect(est.ceiling == 24_000_000)
+    }
+
+    /// 529 means Anthropic's servers were overloaded. It says nothing about the user's quota
+    /// and must never move the ceiling.
+    @Test("service overload is not treated as a limit observation")
+    func overloadIgnored() {
+        var est = LimitEstimator()
+        // hitRateLimit is only ever set from a 429; a 529 leaves it false by construction.
+        est.learn(from: [
+            block(18_000_000, hoursAgo: 100),
+            block(26_000_000, hoursAgo: 50),
+        ])
+        #expect(!est.isCalibrated)
+        #expect(est.ceiling == 26_000_000)
+    }
+
+    /// With no 429 on record the ceiling is only a lower bound, and must be reported as such.
+    @Test("without a rate limit the ceiling is the largest completed session, uncalibrated")
+    func uncalibratedUsesMaximum() {
+        var est = LimitEstimator()
+        est.learn(from: [
+            block(8_000_000,  hoursAgo: 100),
+            block(19_000_000, hoursAgo: 60),
+            block(11_000_000, hoursAgo: 30),
+        ])
+        #expect(!est.isCalibrated)
+        #expect(est.ceiling == 19_000_000)
+
+        // Matching your own record reads as full, not as over.
+        let w = est.window(for: block(19_000_000, hoursAgo: 0))
+        #expect(abs(w.utilization - 1.0) < 0.001)
+    }
+
+    @Test("an active session is never mistaken for a completed observation")
+    func activeBlocksIgnored() {
+        var est = LimitEstimator()
+        est.learn(from: [block(50_000_000, hoursAgo: 0)])   // still running
+        #expect(est.ceiling == LimitEstimator.minimumCeiling)
     }
 
     @Test("cache reads are weighted down so cache-heavy work isn't mistaken for heavy spend")
@@ -125,18 +182,11 @@ struct LimitEstimatorTests {
         #expect(cacheHeavy.billableWeight == 100_000)
     }
 
-    @Test("the estimator follows lighter habits down instead of latching high")
-    func ceilingCanFall() {
-        let now = Date()
-        func block(_ w: Int, _ hoursAgo: Double) -> SessionBlock {
-            let s = now.addingTimeInterval(-hoursAgo * 3600)
-            return SessionBlock(start: s, end: s.addingTimeInterval(SessionBlocks.duration),
-                                tokens: TokenCounts(input: w))
-        }
+    @Test("no history at all yields a floor rather than a divide-by-zero")
+    func emptyHistory() {
         var est = LimitEstimator()
-        est.learn(from: (1...10).map { block(50_000_000, Double($0) * 24 + 48) })
-        let high = est.learnedCeiling
-        est.learn(from: (1...10).map { block(5_000_000, Double($0) * 24 + 48) })
-        #expect(est.learnedCeiling < high)
+        est.learn(from: [])
+        #expect(est.ceiling == LimitEstimator.minimumCeiling)
+        #expect(est.window(for: nil).utilization == 0)
     }
 }

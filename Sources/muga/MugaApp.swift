@@ -45,6 +45,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--export-icon"),
+           i + 1 < CommandLine.arguments.count {
+            PreviewRender.exportIconSet(into: CommandLine.arguments[i + 1])
+            NSApp.terminate(nil)
+            return
+        }
         installStatusItem()
 
         // `Muga --settings` opens the settings window straight away. Useful for support ("run
@@ -295,17 +301,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Hover drives both the callout and the minimise state, with deliberately asymmetric
+    /// delays: 300ms to reveal, 100ms to retract.
+    ///
+    /// Below about 250ms the reveal fires on a pointer merely crossing the screen edge on its
+    /// way somewhere else. A slow retract, meanwhile, leaves the slab sitting over content the
+    /// user has already moved on to. Both reference implementations in this genre converge on
+    /// these same two numbers.
     private func handleHover(_ inside: Bool) {
         hoverTask?.cancel()
-        guard inside else {
-            // Asymmetric hysteresis: slower to hide than to show, so a stray exit event on the
-            // boundary between two rings does not flap the callout.
-            hoverTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(260))
-                guard !Task.isCancelled else { return }
-                self?.state.dismissCallout()
-            }
-            return
+        hoverTask = Task { [weak self] in
+            try? await Task.sleep(for: inside ? Theme.hoverOpenDelay : Theme.hoverCloseDelay)
+            guard !Task.isCancelled, let self else { return }
+            self.state.isPointerInside = inside
+            if !inside { self.state.dismissCallout() }
         }
     }
 }

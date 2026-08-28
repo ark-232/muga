@@ -20,8 +20,30 @@ enum Theme {
     static let counter = Animation.snappy(duration: 0.28)
     static let peek = Animation.spring(duration: 0.22, bounce: 0.12)
 
-    /// Delay before hover counts, so crossing the edge with the pointer doesn't fire it.
+    /// Reveal and retract, matching the constants the notch-app genre converged on.
+    ///
+    /// boring.notch opens with response 0.42 / damping 0.8 and closes with 0.45 / 1.0. The
+    /// asymmetry is the point: a slight overshoot on the way out reads as physical, while any
+    /// bounce on the way back in reads as a glitch.
+    static let reveal = Animation.spring(duration: 0.42, bounce: 0.20)
+    static let retract = Animation.spring(duration: 0.45, bounce: 0)
+
+    /// Content fades in after the container has mostly settled, rather than with it.
+    static let contentReveal = Animation.easeOut(duration: 0.18).delay(0.12)
+
+    /// Delay before hover counts.
+    ///
+    /// 300ms out, 100ms back. Below ~250ms the reveal fires on a pointer merely crossing the
+    /// edge on its way elsewhere; a long retract delay would leave the slab covering content the
+    /// user has already moved on to. Both reference apps land on these same numbers.
+    static let hoverOpenDelay: Duration = .milliseconds(300)
+    static let hoverCloseDelay: Duration = .milliseconds(100)
     static let hoverDelay: Duration = .milliseconds(120)
+
+    /// Width of the collapsed sliver. Never zero: the genre keeps a permanently visible
+    /// silhouette because an invisible hover target is undiscoverable — the user has no way to
+    /// remember the thing is there.
+    static let sliverWidth: CGFloat = 10
     /// Visual updates per second for live counters; the stream can move far faster.
     static let counterUpdatesPerSecond: Double = 6
 
@@ -50,67 +72,28 @@ enum Theme {
     static let calloutTailWidth: CGFloat = 13
     static let calloutGap: CGFloat = 6           // callout trailing edge to slab leading edge
 
-    // MARK: Colour — sampled from the reference, not approximated
+    // MARK: Colour
     //
-    // These are saturated, near-neon values. Muted brand-ish tones read as dull next to them,
-    // which is exactly how the first version went wrong.
+    // Values live in Palette.swift, built in OKLCH. See there for why the previous ramp read
+    // as sickly and why pure black was wrong.
 
-    static let slabFill = Color.black
-    static let ringTrack = Color(red: 0.227, green: 0.227, blue: 0.227)   // #3A3A3A
-    static let ringFaceFill = Color(red: 0.110, green: 0.110, blue: 0.110) // #1C1C1C
-    static let calloutFill = Color(red: 0.043, green: 0.043, blue: 0.043)
-    static let barTrack = Color(red: 0.196, green: 0.196, blue: 0.196)
-    static let primaryText = Color.white
-    static let secondaryText = Color.white.opacity(0.55)
+    static let slabFill = Surface.slab
+    static let ringTrack = Surface.track
+    static let ringFaceFill = Surface.face
+    static let calloutFill = Surface.callout
+    static let barTrack = Surface.track
+    static let primaryText = Surface.textPrimary
+    static let secondaryText = Surface.textSecondary
+    static let tertiaryText = Surface.textTertiary
+    static let hairline = Surface.hairline
 
-    /// Past the end of the ramp. Distinct from the merely-busy orange beside it.
-    static let overBudget = Color(red: 0.800, green: 0.475, blue: 0.655)   // #CC79A7, Okabe-Ito
+    static let overBudget = Severity.overBudget
 
-    /// Arc colour as a function of **how much headroom is left**, not of which provider it is.
-    ///
-    /// Reading the reference settled the semantics: there, 73% is orange, 21% is green and 52%
-    /// is yellow, and in the callout a 7% bar is green beside a 73% bar in orange. The hue is a
-    /// traffic light, not a brand palette, so a glance answers "am I fine?" without reading a
-    /// number.
-    ///
-    /// The stops are **not** the sampled green/red, though. A green-to-red ramp is the single
-    /// most common colour-blindness axis: roughly 8% of men have deuteranopia or protanopia,
-    /// and such a ramp collapses to near-identical mid-tones for them — precisely at the
-    /// "about to hit the limit" end, where the signal matters most. These stops come from the
-    /// Okabe-Ito colour-blind-safe palette, which stays separable under both simulations while
-    /// still reading as a familiar cool-to-hot progression.
-    ///
-    /// Colour is never the only channel: `strokeWidth(for:)` and the numeral's weight carry the
-    /// same information for anyone who cannot use hue at all.
-    static func headroomColor(_ utilization: Double) -> Color {
-        let u = min(max(utilization, 0), 1)
+    /// Severity by headroom, interpolated perceptually.
+    static func headroomColor(_ utilization: Double) -> Color { Severity.color(utilization) }
 
-        // Okabe-Ito: blue, yellow, orange, vermillion.
-        let low      = (r: 0.000, g: 0.447, b: 0.698)   // #0072B2
-        let mid      = (r: 0.941, g: 0.894, b: 0.259)   // #F0E442
-        let high     = (r: 0.902, g: 0.624, b: 0.000)   // #E69F00
-        let critical = (r: 0.835, g: 0.369, b: 0.000)   // #D55E00
-
-        func lerp(_ a: Double, _ b: Double, _ t: Double) -> Double { a + (b - a) * t }
-        func mix(_ c1: (r: Double, g: Double, b: Double),
-                 _ c2: (r: Double, g: Double, b: Double), _ t: Double) -> Color {
-            let t = min(max(t, 0), 1)
-            return Color(red: lerp(c1.r, c2.r, t),
-                         green: lerp(c1.g, c2.g, t),
-                         blue: lerp(c1.b, c2.b, t))
-        }
-
-        switch u {
-        case ..<0.45: return mix(low, mid, (u - 0.15) / 0.30)
-        case ..<0.75: return mix(mid, high, (u - 0.45) / 0.30)
-        default:      return mix(high, critical, (u - 0.75) / 0.20)
-        }
-    }
-
-    /// Second encoding channel: the arc thickens as headroom runs out.
-    ///
-    /// Exists so the severity signal survives total colour blindness, and so it reads in a
-    /// greyscale screenshot.
+    /// Second encoding channel: the arc thickens as headroom runs out, so severity survives
+    /// total colour blindness and a greyscale screenshot.
     static func strokeWidth(for utilization: Double) -> CGFloat {
         switch utilization {
         case ..<0.75: ringStroke
@@ -124,18 +107,15 @@ enum Theme {
         utilization >= 0.90 ? .bold : .semibold
     }
 
-    /// Over budget goes hard red, past the end of the ramp, so it cannot be mistaken for the
-    /// merely-busy orange next to it.
     static func arc(for provider: Provider, utilization: Double) -> Color {
         utilization >= 1 ? overBudget : headroomColor(utilization)
     }
 
-    /// Retained for the model rows in the callout, where a per-provider tint is still the right
-    /// cue because the value being shown is a share, not a headroom.
+    /// Per-provider tint, still used where the value is a share rather than a severity.
     static func arcColor(for provider: Provider) -> Color {
         switch provider {
-        case .claude: Color(red: 1.0, green: 0.44, blue: 0.20)
-        case .codex:  Color(red: 0.25, green: 0.85, blue: 0.60)
+        case .claude: OK.color(OK.lch(0.70, 0.170, 45))
+        case .codex:  OK.color(OK.lch(0.74, 0.150, 155))
         }
     }
 }

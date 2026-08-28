@@ -82,6 +82,8 @@ public struct Preferences: Codable, Sendable, Hashable {
     ///
     /// Off by default and must stay that way. See `AnthropicOAuth` for why.
     public var useAnthropicOAuth: Bool
+    /// Collapse to a thin sliver until the pointer approaches.
+    public var minimizeWhenIdle: Bool
 
     public init(slots: [ProviderSlot] = Provider.allCases.map { ProviderSlot(provider: $0) },
                 edge: SlabEdge = .rightEdge,
@@ -90,7 +92,8 @@ public struct Preferences: Codable, Sendable, Hashable {
                 showPercentages: Bool = true,
                 launchAtLogin: Bool = false,
                 idleFadeSeconds: Double = 90,
-                useAnthropicOAuth: Bool = false) {
+                useAnthropicOAuth: Bool = false,
+                minimizeWhenIdle: Bool = false) {
         self.slots = slots
         self.edge = edge
         self.visibility = visibility
@@ -99,6 +102,7 @@ public struct Preferences: Codable, Sendable, Hashable {
         self.launchAtLogin = launchAtLogin
         self.idleFadeSeconds = idleFadeSeconds
         self.useAnthropicOAuth = useAnthropicOAuth
+        self.minimizeWhenIdle = minimizeWhenIdle
     }
 
     /// Enabled providers, in the user's chosen order.
@@ -128,6 +132,7 @@ public struct Preferences: Codable, Sendable, Hashable {
         // Defaults to false even if an older stored value is absent: an opt-in must never
         // switch itself on through a decoding fallback.
         useAnthropicOAuth = try c.decodeIfPresent(Bool.self, forKey: .useAnthropicOAuth) ?? false
+        minimizeWhenIdle = try c.decodeIfPresent(Bool.self, forKey: .minimizeWhenIdle) ?? false
     }
 }
 
