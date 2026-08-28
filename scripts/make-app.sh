@@ -47,4 +47,20 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+# Sign with a stable identity whenever one is available.
+#
+# This is not cosmetic. An ad-hoc signature is regenerated on every build, giving the binary a
+# new code identity each time — so a Keychain ACL the user approved with "Always Allow" no
+# longer matches, and macOS asks again after every rebuild. Signing with a stable Developer ID
+# keeps the identity constant, and the approval sticks.
+IDENTITY="${MUGA_SIGN_IDENTITY:-Developer ID Application: ArkWerx LLC (7W6LLR2DK7)}"
+if security find-identity -v -p codesigning 2>/dev/null | grep -qF "$IDENTITY"; then
+  codesign --force --deep --options runtime --timestamp=none \
+           --sign "$IDENTITY" "$APP" 2>/dev/null \
+    && echo "signed with: $IDENTITY" \
+    || echo "signing failed; the Keychain prompt will recur on each rebuild"
+else
+  echo "no stable identity found — ad-hoc signed, so Keychain approval will not persist"
+fi
+
 echo "built $APP"

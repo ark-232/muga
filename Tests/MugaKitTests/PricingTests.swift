@@ -133,7 +133,8 @@ struct LimitEstimatorTests {
             block(24_000_000, hoursAgo: 50),
         ])
         #expect(!est.isCalibrated, "a refusal well below typical usage is not evidence of a limit")
-        #expect(est.ceiling == 24_000_000)
+        // Falls back to the largest observation plus headroom, so the gauge stays short of full.
+        #expect(est.ceiling == Int(24_000_000 * LimitEstimator.uncalibratedHeadroom))
     }
 
     /// 529 means Anthropic's servers were overloaded. It says nothing about the user's quota
@@ -147,12 +148,14 @@ struct LimitEstimatorTests {
             block(26_000_000, hoursAgo: 50),
         ])
         #expect(!est.isCalibrated)
-        #expect(est.ceiling == 26_000_000)
+        #expect(est.ceiling == Int(26_000_000 * LimitEstimator.uncalibratedHeadroom))
     }
 
-    /// With no 429 on record the ceiling is only a lower bound, and must be reported as such.
-    @Test("without a rate limit the ceiling is the largest completed session, uncalibrated")
-    func uncalibratedUsesMaximum() {
+    /// With no 429 on record there is no upper bound in the data at all — only proof the limit
+    /// is at least as high as the heaviest session. The ceiling therefore carries headroom, so
+    /// matching your own record reads as heavy but not as exhausted.
+    @Test("without a rate limit the ceiling carries headroom above the largest session")
+    func uncalibratedUsesMaximumPlusHeadroom() {
         var est = LimitEstimator()
         est.learn(from: [
             block(8_000_000,  hoursAgo: 100),
@@ -160,11 +163,11 @@ struct LimitEstimatorTests {
             block(11_000_000, hoursAgo: 30),
         ])
         #expect(!est.isCalibrated)
-        #expect(est.ceiling == 19_000_000)
+        #expect(est.ceiling == Int(19_000_000 * LimitEstimator.uncalibratedHeadroom))
 
-        // Matching your own record reads as full, not as over.
         let w = est.window(for: block(19_000_000, hoursAgo: 0))
-        #expect(abs(w.utilization - 1.0) < 0.001)
+        #expect(abs(w.utilization - 0.8) < 0.01, "a record session reads ~80%, not 100%")
+        #expect(w.percent < 100)
     }
 
     @Test("an active session is never mistaken for a completed observation")
@@ -188,5 +191,60 @@ struct LimitEstimatorTests {
         est.learn(from: [])
         #expect(est.ceiling == LimitEstimator.minimumCeiling)
         #expect(est.window(for: nil).utilization == 0)
+    }
+}
+
+@Suite("Gauge saturation")
+struct GaugeSaturationTests {
+
+    private func block(_ weight: Int, hoursAgo: Double, limited: Bool = false) -> SessionBlock {
+        let start = Date().addingTimeInterval(-hoursAgo * 3600)
+        return SessionBlock(start: start,
+                            end: start.addingTimeInterval(SessionBlocks.duration),
+                            tokens: TokenCounts(input: weight),
+                            hitRateLimit: limited)
+    }
+
+    /// The reported bug: the gauge sat at 100% indefinitely. The active session had grown past
+    /// every completed one — routine when working hard — and the ceiling was the largest
+    /// COMPLETED session, so the ratio pinned at 1.0 and asserted a limit that was never hit.
+    @Test("a record-setting active session does not peg the gauge at 100%")
+    func recordSessionDoesNotPeg() {
+        let active = block(40_000_000, hoursAgo: 0)
+        var est = LimitEstimator()
+        est.learn(from: [
+            block(10_000_000, hoursAgo: 200),
+            block(18_000_000, hoursAgo: 100),
+            block(22_000_000, hoursAgo: 40),
+            active,
+        ])
+        let w = est.window(for: active)
+        #expect(!est.isCalibrated)
+        #expect(w.percent < 100, "an unrefused session must never read as fully consumed")
+        #expect(w.percent > 60, "but it should still read as heavy")
+    }
+
+    /// Full means something. Without a real refusal the gauge must stay short of it.
+    @Test("100% is unreachable without a calibrated ceiling")
+    func fullRequiresEvidence() {
+        var est = LimitEstimator()
+        for weight in [5_000_000, 50_000_000, 500_000_000] {
+            let active = block(weight, hoursAgo: 0)
+            est.learn(from: [block(weight / 2, hoursAgo: 50), active])
+            #expect(est.window(for: active).percent < 100)
+        }
+    }
+
+    /// With a real refusal on record, reaching that level should read as full.
+    @Test("a calibrated ceiling can legitimately reach 100%")
+    func calibratedCanReachFull() {
+        var est = LimitEstimator()
+        est.learn(from: [
+            block(10_000_000, hoursAgo: 300),
+            block(20_000_000, hoursAgo: 200),
+            block(24_000_000, hoursAgo: 100, limited: true),
+        ])
+        #expect(est.isCalibrated)
+        #expect(est.window(for: block(24_000_000, hoursAgo: 0)).percent == 100)
     }
 }

@@ -104,6 +104,13 @@ public struct LimitEstimator: Sendable {
     /// Floor for the ceiling, so an initial quiet session does not read as nearly full.
     public static let minimumCeiling = 2_000_000
 
+    /// Margin applied above the largest observation when no refusal has ever been seen.
+    ///
+    /// Without a 429 the data contains no upper bound at all — only the proof that the limit is
+    /// at least as high as the heaviest session so far. This margin keeps the gauge strictly
+    /// below full in that case, so a full ring always means something real.
+    public static let uncalibratedHeadroom = 1.25
+
     public private(set) var ceiling: Int
     /// True when a real 429 informed the ceiling. False means the ceiling is a lower bound.
     public private(set) var isCalibrated: Bool
@@ -122,28 +129,35 @@ public struct LimitEstimator: Sendable {
 
         // Direct observations beat inference — but not every 429 is a plan limit.
         //
-        // A 429 that arrives while usage is around your normal level is far more likely a
-        // transient service throttle than your quota; treating it as the ceiling would peg the
-        // gauge near full permanently. Only refusals that happened during a genuinely heavy
-        // window are admitted as evidence. (529 is service overload and is never admitted at
-        // all — it says nothing about the user's quota.)
+        // A 429 arriving while usage is around normal is far more likely a transient service
+        // throttle than a quota, and treating it as the ceiling would peg the gauge near full
+        // permanently. Only refusals during a genuinely heavy window count. (A 529 is service
+        // overload and never counts — it says nothing about the user's quota.)
         let credible = completed
             .filter { $0.hitRateLimit && $0.tokens.billableWeight >= median }
             .map(\.tokens.billableWeight)
 
-        // The *smallest* credible refusal is the tightest upper bound: anything larger only
-        // confirms it.
         if let observed = credible.min(), observed > 0 {
             ceiling = max(observed, Self.minimumCeiling)
             isCalibrated = true
             return
         }
 
-        // No 429 on record. Every completed session is a lower bound, so take the largest —
-        // that way the gauge only reaches full when the user matches their own record, and
-        // never claims they exceeded a limit that has never actually been hit.
-        let largest = completed.map(\.tokens.billableWeight).max() ?? 0
-        ceiling = max(largest, Self.minimumCeiling)
+        // No credible refusal on record, so there is no evidence of where the ceiling is —
+        // only a floor. Every session that completed without being refused proves the limit is
+        // at least that high, and the ACTIVE session proves it too, right now.
+        //
+        // The previous version used the largest COMPLETED session, which produced the bug this
+        // replaces: as soon as the running session became the biggest one yet — routine for
+        // anyone working hard — the ratio hit 1.0 and the gauge sat at 100% indefinitely,
+        // asserting a limit had been reached that had never actually been hit.
+        //
+        // Including the active session and adding headroom fixes it. A record-setting session
+        // now reads around 80%, which is the honest statement: "this is the most you have ever
+        // used, and you have still not been refused."
+        let allObservations = blocks.map(\.tokens.billableWeight)
+        let largest = allObservations.max() ?? 0
+        ceiling = max(Int(Double(largest) * Self.uncalibratedHeadroom), Self.minimumCeiling)
         isCalibrated = false
     }
 
