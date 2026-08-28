@@ -156,6 +156,9 @@ public struct TranscriptStore: Sendable {
         public var records: [TranscriptRecord] = []
         /// Tool name -> number of failed results.
         public var toolErrors: [String: Int] = [:]
+        /// Rate-limit and overload refusals, which carry no usage and so are invisible to the
+        /// usage parser.
+        public var refusals: [TranscriptRecord.Refusal] = []
     }
 
     /// Reads records **and** tool failures in one pass.
@@ -170,12 +173,19 @@ public struct TranscriptStore: Sendable {
         var unkeyed: [TranscriptRecord] = []
         var toolNameByUseID: [String: String] = [:]
         var errors: [String: Int] = [:]
+        var refusals: [TranscriptRecord.Refusal] = []
 
         for file in files {
             guard let reader = try? LineReader(url: file.url) else { continue }
             while let line = try? reader.next() {
                 guard let obj = try? JSONSerialization.jsonObject(with: line),
                       let rec = obj as? [String: Any] else { continue }
+
+                // Refusals are synthetic assistant turns with no usage, so they must be read
+                // before the usage parser's guards discard them.
+                if let refusal = TranscriptRecord.parseRefusal(line: line) {
+                    if since == nil || refusal.timestamp >= since! { refusals.append(refusal) }
+                }
 
                 switch rec["type"] as? String {
                 case "assistant":
@@ -222,6 +232,7 @@ public struct TranscriptStore: Sendable {
         var scan = Scan()
         scan.records = (Array(byRequest.values) + unkeyed).sorted { $0.timestamp < $1.timestamp }
         scan.toolErrors = errors
+        scan.refusals = refusals
         return scan
     }
 

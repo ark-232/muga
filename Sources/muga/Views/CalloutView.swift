@@ -28,19 +28,26 @@ struct CalloutView: View {
             ForEach(snapshot.windows, id: \.kind) { w in
                 WindowRow(window: w, provider: provider)
             }
-            if snapshot.windows.contains(where: { !$0.confidence.isExact }) {
-                Text("Estimated from local usage. Plan ceilings are not published.")
+            if snapshot.windows.contains(where: { $0.confidence == .relative }) {
+                Text("Relative to your typical session. Providers do not publish plan ceilings, "
+                     + "so this is a comparison, not a share of a limit. Install the statusline "
+                     + "hook in Settings for the provider's own figures.")
                     .font(.system(size: 9))
                     .foregroundStyle(Theme.secondaryText.opacity(0.8))
                     .fixedSize(horizontal: false, vertical: true)
             }
             if showDetail {
-                ScrollView(.vertical, showsIndicators: false) {
+                ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 7) { detail }
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: detailMaxHeight)
-                .scrollBounceBehavior(.basedOnSize)
+                // Stable identity across refreshes. Without it the scroll view is rebuilt when
+                // the snapshot updates and the offset snaps back to the top.
+                .id("detail-\(provider.rawValue)")
+                // Indicators are the only cue that there is more below; hiding them on a card
+                // that scrolls is a discoverability bug of its own.
+                .scrollIndicators(.visible)
             }
         }
         // Generous headroom above the mark. At 14pt the header crowded the bubble's top edge;
@@ -232,9 +239,9 @@ struct WindowRow: View {
         .animation(Theme.ringValue, value: window.utilization)
     }
 
-    /// No tilde: estimated values are dimmed instead, matching the ring, and the note beneath
-    /// the bars says so in words. A tilde at this size is easy to lose beside a percent sign.
-    private var percentText: String { "\(window.percent)%" }
+    /// Hundredths. A whole-number percentage sits still through a whole heavy turn, which
+    /// reads as a frozen display rather than a live one.
+    private var percentText: String { window.preciseText }
 
     private var resetText: String {
         guard let reset = window.resetsAt else { return "" }

@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en" data-resolution="landscape">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <style>
+      *{margin:0;padding:0;box-sizing:border-box}
+      html,body{width:1920px;height:1080px;overflow:hidden;background:#08080B}
+      body{font-family:-apple-system,"SF Pro Display",Inter,sans-serif;-webkit-font-smoothing:antialiased;color:#fff}
+      .mono{font-family:"SF Mono",ui-monospace,"JetBrains Mono",monospace}
+      .clip{position:absolute;inset:0;padding:0}
+      .inner{position:absolute;inset:0;display:flex;flex-direction:column;
+             justify-content:center;padding:0 160px;will-change:transform,opacity}
+      .clip.center .inner{align-items:center;text-align:center;padding:0 200px}
+      .clip.half .inner{padding-right:1020px}
+      .fig{font-size:300px;font-weight:700;letter-spacing:-.05em;line-height:.92;color:#FF3C00}
+      .fig.safe{color:#00FF89}
+      .say{font-size:40px;line-height:1.4;color:rgba(255,255,255,.72);max-width:22ch;margin-top:34px;font-weight:400}
+      .kick{font-size:20px;letter-spacing:.22em;text-transform:uppercase;
+            color:rgba(255,255,255,.56);margin-bottom:30px}
+      h1{font-size:132px;font-weight:700;letter-spacing:-.04em;line-height:1.0}
+      h2{font-size:84px;font-weight:660;letter-spacing:-.03em;line-height:1.08;max-width:17ch}
+      .shot{position:absolute;right:120px;top:50%;transform:translateY(-50%);
+            width:820px;border-radius:22px;overflow:hidden;
+            box-shadow:0 50px 110px rgba(0,0,0,.75);border:1px solid rgba(255,255,255,.09)}
+      .shot img{display:block;width:100%}
+      .tall{width:520px}
+      
+      .url{font-size:38px;color:#FF6A2A;margin-top:44px}
+      .glow{position:absolute;border-radius:50%;filter:blur(190px);pointer-events:none}
+      .go{width:900px;height:900px;background:#FF3C00;opacity:.34;right:-320px;top:-340px}
+      .gg{width:760px;height:760px;background:#00FF89;opacity:.16;left:-300px;bottom:-320px}
+      
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="22"
+         data-width="1920" data-height="1080">
+
+      <!-- 1. HOOK: a statistic that sounds like a mistake -->
+      <div id="s1" class="clip" data-start="0" data-duration="4.4" data-track-index="1">
+        <div class="inner" id="s1i-wrap">
+        <div class="glow go"></div>
+        <div class="kick mono" id="s1k">what your usage tracker reports</div>
+        <div class="fig" id="s1f">294%</div>
+        <div class="say" id="s1s">Output undercounted, by the dedup every tracker gets wrong.</div>
+        </div>
+      </div>
+
+      <!-- 2. REVEAL: the product, in situ -->
+      <div id="s2" class="clip half" data-start="4.4" data-duration="5.0" data-track-index="1">
+        <div class="inner" id="s2i-wrap">
+        <div class="glow go" style="opacity:.20"></div>
+        <div class="kick mono" id="s2k">muga · macos</div>
+        <h1 id="s2h">See the line<br>before you cross it.</h1>
+        <div class="shot" id="s2i"><img src="assets/hero.png" alt=""></div>
+        </div>
+      </div>
+
+      <!-- 3. THE MISSING 62% -->
+      <div id="s3" class="clip" data-start="9.4" data-duration="3.8" data-track-index="1">
+        <div class="inner" id="s3i-wrap">
+        <div class="glow gg"></div>
+        <div class="kick mono" id="s3k">spent by subagents nobody names</div>
+        <div class="fig safe" id="s3f">62%</div>
+        <div class="say" id="s3s">Of every token. Invisible in every other tool.</div>
+        </div>
+      </div>
+
+      <!-- 4. THE ANALYTICS -->
+      <div id="s4" class="clip half" data-start="13.2" data-duration="4.6" data-track-index="1">
+        <div class="inner" id="s4i-wrap">
+        <div class="kick mono" id="s4k">click, and it stays</div>
+        <h2 id="s4h">Named spend.<br>Per subagent.<br>Per skill.</h2>
+        <div class="shot tall" id="s4i" style="right:200px"><img src="assets/analytics.png" alt=""></div>
+        </div>
+      </div>
+
+      <!-- 5. OUTRO -->
+      <div id="s5" class="clip center" data-start="17.8" data-duration="4.2" data-track-index="1">
+        <div class="inner" id="s5i-wrap">
+        <div class="glow go"></div>
+        <div class="glow gg"></div>
+        <h1 id="s5h" style="font-size:150px">muga</h1>
+        <div class="say" id="s5s" style="max-width:none;margin-top:24px">Free. Open source. No account, no telemetry.</div>
+        <div class="url mono" id="s5u">github.com/ark-232/muga</div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      // Polished tone: no bounce anywhere. Ease-out entrances, generous holds so every
+      // number can actually be read, and cross-fades rather than cuts.
+      const E = "power3.out";
+
+      // 1 — the figure lands first, the explanation follows it.
+      tl.from("#s1k", { opacity: 0, y: 18, duration: .5, ease: E }, 0.15)
+        .from("#s1f", { opacity: 0, y: 46, duration: .8, ease: E }, 0.35)
+        .from("#s1s", { opacity: 0, y: 22, duration: .6, ease: E }, 0.95)
+        .to("#s1i-wrap", { opacity: 0, duration: .45, ease: "power2.inOut" }, 3.95)
+        .set("#s1i-wrap", { opacity: 0 }, 4.40);
+
+      // 2 — the slab slides in from the edge it lives on.
+      tl.from("#s2k", { opacity: 0, y: 16, duration: .5, ease: E }, 4.6)
+        .from("#s2h", { opacity: 0, y: 34, duration: .8, ease: E }, 4.75)
+        .from("#s2i", { opacity: 0, x: 130, duration: 1.0, ease: E }, 4.9)
+        .to("#s2i-wrap", { opacity: 0, duration: .45, ease: "power2.inOut" }, 8.95)
+        .set("#s2i-wrap", { opacity: 0 }, 9.40);
+
+      tl.from("#s3k", { opacity: 0, y: 18, duration: .5, ease: E }, 9.55)
+        .from("#s3f", { opacity: 0, y: 46, duration: .8, ease: E }, 9.7)
+        .from("#s3s", { opacity: 0, y: 22, duration: .6, ease: E }, 10.25)
+        .to("#s3i-wrap", { opacity: 0, duration: .45, ease: "power2.inOut" }, 12.75)
+        .set("#s3i-wrap", { opacity: 0 }, 13.20);
+
+      tl.from("#s4k", { opacity: 0, y: 16, duration: .5, ease: E }, 13.4)
+        .from("#s4h", { opacity: 0, y: 30, duration: .8, ease: E }, 13.55)
+        .from("#s4i", { opacity: 0, y: 60, duration: 1.0, ease: E }, 13.7)
+        .to("#s4i-wrap", { opacity: 0, duration: .45, ease: "power2.inOut" }, 17.35)
+        .set("#s4i-wrap", { opacity: 0 }, 17.80);
+
+      tl.from("#s5h", { opacity: 0, y: 30, duration: .8, ease: E }, 18.0)
+        .from("#s5s", { opacity: 0, y: 20, duration: .6, ease: E }, 18.45)
+        .from("#s5u", { opacity: 0, y: 20, duration: .6, ease: E }, 18.8);
+
+      window.__timelines["main"] = tl;
+    </script>
+  </body>
+</html>

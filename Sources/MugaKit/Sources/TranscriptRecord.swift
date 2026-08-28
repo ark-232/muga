@@ -73,6 +73,28 @@ public struct TranscriptRecord: Sendable, Hashable {
         return try? isoPlain.parse(s)
     }
 
+    /// A rate-limit refusal, which carries no usage of its own.
+    ///
+    /// Claude Code records a 429 or 529 as a SYNTHETIC assistant turn: `model` is
+    /// `"<synthetic>"` and every token field is zero. The usage parser drops those on purpose,
+    /// which meant refusals were invisible to it — verified across all 39 such records in a real
+    /// corpus, 100% of them synthetic. They have to be read separately, before that guard.
+    public struct Refusal: Sendable, Hashable {
+        public let status: String
+        public let timestamp: Date
+        public var isRateLimit: Bool { status == "429" }
+        /// 529 is Anthropic's servers being overloaded. It says nothing about the user's quota.
+        public var isOverload: Bool { status == "529" }
+    }
+
+    public static func parseRefusal(line: Data) -> Refusal? {
+        guard let obj = try? JSONSerialization.jsonObject(with: line),
+              let rec = obj as? [String: Any] else { return nil }
+        guard let status = rec["apiErrorStatus"].map({ "\($0)" }), !status.isEmpty else { return nil }
+        let ts = (rec["timestamp"] as? String).flatMap(parseDate) ?? .distantPast
+        return Refusal(status: status, timestamp: ts)
+    }
+
     /// Parses one NDJSON line. Returns nil for anything that isn't a usage-bearing assistant
     /// turn — user records, summaries, meta lines, malformed JSON.
     ///

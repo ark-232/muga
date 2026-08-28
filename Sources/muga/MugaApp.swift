@@ -62,6 +62,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // `Muga --settings` opens the settings window straight away. Useful for support ("run
         // this and check the Providers tab") and for verifying the window without driving a
         // modal NSMenu, which synthetic events cannot reach.
+        // Recovery: forces the slab back on, for anyone who hid it and lost the menu bar icon.
+        if CommandLine.arguments.contains("--show") {
+            state.preferences.visibility = .always
+            ensureStatusItemVisible()
+        }
+
         if CommandLine.arguments.contains("--settings") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
                 self?.openSettings()
@@ -184,8 +190,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func setVisibility(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
               let option = SlabVisibility(rawValue: raw) else { return }
+
+        // Choosing Hidden removes the only on-screen surface this app has. If the menu bar item
+        // is also hidden — Bartender and Ice both hide unknown items by default — there is then
+        // no way back in without editing defaults from a terminal. Warn once, and make sure the
+        // status item is actually visible before allowing it.
+        if option == .hidden {
+            let alert = NSAlert()
+            alert.messageText = "Hide the slab?"
+            alert.informativeText = """
+                Muga will keep running with no window and no slab. The only way back is this                 menu bar icon.
+
+                If a menu bar manager hides it, reopen Muga from Terminal with:
+                    open -a Muga --args --settings
+                """
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "Hide Slab")
+            alert.addButton(withTitle: "Cancel")
+            NSApp.activate(ignoringOtherApps: true)
+            guard alert.runModal() == .alertFirstButtonReturn else {
+                statusItem?.menu = buildMenu()
+                return
+            }
+        }
+
         state.preferences.visibility = option
+        // Never leave the user with nothing to click.
+        if option == .hidden { ensureStatusItemVisible() }
         statusItem?.menu = buildMenu()
+    }
+
+    /// Guarantees a control surface exists.
+    ///
+    /// The status item is the last affordance when the slab is hidden, so it is recreated if it
+    /// was ever torn down and its length is forced back to visible.
+    private func ensureStatusItemVisible() {
+        if statusItem == nil { installStatusItem() }
+        statusItem?.isVisible = true
+        statusItem?.length = NSStatusItem.variableLength
     }
 
     @objc private func refreshNow() {

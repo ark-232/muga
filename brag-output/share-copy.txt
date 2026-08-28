@@ -1,0 +1,40 @@
+— X / Twitter —
+Your AI usage tracker is probably undercounting output by 294%.
+
+I measured it against 2.4 GB of my own Claude Code transcripts, found four ways the obvious
+implementation gets it wrong, then built the one that doesn't.
+
+Free, open source, macOS. github.com/ark-232/muga
+
+— Hacker News (Show HN) —
+Show HN: Muga – a screen-edge usage monitor for Claude Code and Codex
+
+I kept typing /usage mid-task and losing my place, so I built an ambient readout instead: a slab
+moulded into the right edge of the display showing the session limit, context pressure, burn rate
+and cost.
+
+Building it turned into a measurement exercise. Against a real 2.4 GB corpus of my own
+transcripts: deduplicating on the first record per requestId (the obvious approach) undercounts
+output tokens by 294%, because Claude Code rewrites the record when a turn finishes. input_tokens
+is a streaming snapshot that understates real input traffic by ~3,350x. The 1-hour prompt cache
+costs 1.6x the 5-minute one, so collapsing them misprices every long session. And subagents were
+62% of all my tokens, which no other tool attributes by name.
+
+It reads the figures Claude Code itself parses from the API's rate-limit headers, through the
+documented statusline extension point — no credential, no private endpoint. Where it has to infer
+anything it says so, and it won't show a percentage of a limit nobody publishes.
+
+Method and measurements are in DATA.md.
+
+— LinkedIn —
+Shipped a small macOS tool this week, and the interesting part wasn't the UI.
+
+I set out to display AI coding-assistant usage and ended up auditing how that usage is counted.
+Measured against 2.4 GB of my own transcripts, the obvious implementation undercounts output by
+294%, and 62% of spend goes to subagents that nothing attributes by name.
+
+Muga is free and open source. github.com/ark-232/muga
+
+— Discord / one-liner —
+built a thing that lives on the edge of your screen and tells you what your agents actually cost.
+turns out most trackers undercount output by 294%. github.com/ark-232/muga

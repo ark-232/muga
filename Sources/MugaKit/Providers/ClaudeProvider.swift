@@ -9,14 +9,14 @@ import Foundation
 public struct ClaudeProvider: Sendable {
     public let store: TranscriptStore
     public let pricing: PricingTable
-    public var estimator: LimitEstimator
+    public var scale: SessionScale
 
     public init(store: TranscriptStore = TranscriptStore(),
                 pricing: PricingTable = .bundled(),
-                estimator: LimitEstimator = LimitEstimator()) {
+                scale: SessionScale = SessionScale()) {
         self.store = store
         self.pricing = pricing
-        self.estimator = estimator
+        self.scale = scale
     }
 
     /// A session is considered live if a turn landed within this window. Beyond it the pill
@@ -63,7 +63,7 @@ public struct ClaudeProvider: Sendable {
              limited: $0.apiErrorStatus == "429")
         }
         let blocks = SessionBlocks.build(from: priced)
-        var est = estimator
+        var est = scale
         est.learn(from: blocks)
 
         let active = SessionBlocks.active(in: blocks)
@@ -72,24 +72,16 @@ public struct ClaudeProvider: Sendable {
         // Weekly rolls, against the same learned scale times the number of sessions a week
         // plausibly holds. Still an estimate, still labelled as one.
         let weekTokens = records.reduce(into: TokenCounts.zero) { $0 += $1.tokens }
-        // A week nominally holds ~14 five-hour windows; 12 allows for the fact that nobody
-        // works every one of them. Same weighted basis as the session gauge.
-        let weeklyCeiling = Double(est.ceiling) * 12
-        windows.append(UsageWindow(kind: .weekly,
-                                   utilization: min(Double(weekTokens.billableWeight) / weeklyCeiling, 1.0),
-                                   resetsAt: nextWeeklyReset(),
-                                   confidence: .relative))
+        // NO LOCALLY-DERIVED WEEKLY BAR.
+        //
+        // The previous version used `ceiling * 12` as the weekly denominator. Both halves were
+        // guesses: the ceiling is unknowable locally (see SessionScale), and the multiplier had
+        // no basis — measured cadence over 51 days was 7.8 five-hour blocks per week, not 12.
+        // The result contradicted the session gauge for the very same week. Anthropic's weekly
+        // quota is a separate allowance, not a multiple of the 5-hour one, so no local
+        // arithmetic can recover it. The weekly bar now appears only when the statusline bridge
+        // or the OAuth path supplies a real figure.
 
-        // Opus carries its own weekly allowance, so it gets its own bar.
-        let opusTokens = records
-            .filter { ModelNaming.isOpusClass($0.modelID) }
-            .reduce(into: TokenCounts.zero) { $0 += $1.tokens }
-        if opusTokens.total > 0 {
-            windows.append(UsageWindow(kind: .weeklyOpus,
-                                       utilization: min(Double(opusTokens.billableWeight) / weeklyCeiling, 1.0),
-                                       resetsAt: nextWeeklyReset(),
-                                       confidence: .relative))
-        }
 
         // Claude Code's own parsed figures beat everything else, and cost nothing to get: a
         // statusline command is a first-party extension point, so this involves no credential
@@ -138,7 +130,9 @@ public struct ClaudeProvider: Sendable {
                                      subagentTokens: subagent,
                                      isActive: live)
         snapshot.insights = InsightBuilder.build(records: records, pricing: pricing,
-                                                 toolErrors: scan.toolErrors)
+                                                 toolErrors: scan.toolErrors,
+                                                 refusals: scan.refusals,
+                                                 sessionStart: active?.start)
         if let live = StatuslineReading.load(), live.isFresh {
             snapshot.insights.contextUsedPercent = live.contextUsedPercent
             snapshot.insights.contextWindowSize = live.contextWindowSize
@@ -146,12 +140,5 @@ public struct ClaudeProvider: Sendable {
         return snapshot
     }
 
-    /// Anthropic's weekly windows roll at midnight local time; without the OAuth path we can
-    /// only offer the upcoming boundary, which is why the value is tagged estimated.
-    private func nextWeeklyReset() -> Date? {
-        let cal = Calendar.current
-        return cal.nextDate(after: .now,
-                            matching: DateComponents(hour: 0, minute: 0),
-                            matchingPolicy: .nextTime)
-    }
+
 }

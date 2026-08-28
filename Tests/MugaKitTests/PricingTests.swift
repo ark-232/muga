@@ -76,175 +76,75 @@ struct PricingTests {
     }
 }
 
-@Suite("Limit estimation")
-struct LimitEstimatorTests {
+@Suite("Session scale")
+struct SessionScaleTests {
 
-    private func block(_ weight: Int, hoursAgo: Double, limited: Bool = false) -> SessionBlock {
+    private func block(_ weight: Int, hoursAgo: Double) -> SessionBlock {
         let start = Date().addingTimeInterval(-hoursAgo * 3600)
         return SessionBlock(start: start,
                             end: start.addingTimeInterval(SessionBlocks.duration),
-                            tokens: TokenCounts(input: weight),
-                            hitRateLimit: limited)
+                            tokens: TokenCounts(input: weight))
     }
 
-    /// The bug this replaces: a p90 ceiling made any heavier-than-usual session read "104%
-    /// used", asserting the user was past a limit they had not reached.
-    @Test("an unusually heavy session never reports above 100%")
-    func neverExceedsFull() {
-        var est = LimitEstimator()
-        est.learn(from: (1...10).map { block(10_000_000, hoursAgo: Double($0) * 24 + 48) })
-
-        // Twice the largest session ever completed.
-        let monster = block(20_000_000, hoursAgo: 0)
-        let w = est.window(for: monster)
-        #expect(w.utilization <= 1.0)
-        #expect(w.percent <= 100)
-    }
-
-    /// A real 429 during a heavy window is a direct observation of the ceiling and beats any
-    /// inference. The smallest such refusal is the tightest bound.
-    @Test("a rate-limit observation calibrates the ceiling")
-    func rateLimitCalibrates() {
-        var est = LimitEstimator()
-        est.learn(from: [
-            block(10_000_000, hoursAgo: 300),
-            block(12_000_000, hoursAgo: 250),
-            block(40_000_000, hoursAgo: 200),                  // big, but never refused
-            block(24_000_000, hoursAgo: 100, limited: true),   // refused, and above median
-            block(30_000_000, hoursAgo: 60,  limited: true),
+    /// The bug this replaces: the gauge read 100% permanently. Verification put the real rate
+    /// at 17.9% of blocks, and showed the reference moving 4.5x in a day purely because an old
+    /// outlier aged out of the 7-day window.
+    @Test("a record-setting session never fills the gauge")
+    func recordSessionNeverFills() {
+        let active = block(80_000_000, hoursAgo: 0)
+        var scale = SessionScale()
+        scale.learn(from: [
+            block(8_000_000,  hoursAgo: 200),
+            block(12_000_000, hoursAgo: 100),
+            block(15_000_000, hoursAgo: 40),
+            active,
         ])
-        #expect(est.isCalibrated)
-        #expect(est.ceiling == 24_000_000)
-
-        let w = est.window(for: block(12_000_000, hoursAgo: 0))
-        #expect(abs(w.utilization - 0.5) < 0.01)
+        let w = scale.window(for: active)
+        #expect(w.utilization <= 0.95, "local data never justifies telling someone they are out")
+        #expect(w.confidence == .relative)
     }
 
-    /// Not every 429 is a plan limit. One that arrives during an ordinary-sized window is far
-    /// more likely a transient service throttle, and treating it as the ceiling would peg the
-    /// gauge near full forever.
-    @Test("a rate limit during a light session is ignored as a transient throttle")
-    func transientThrottleIgnored() {
-        var est = LimitEstimator()
-        est.learn(from: [
-            block(1_000_000, hoursAgo: 300, limited: true),    // tiny window, refused
-            block(20_000_000, hoursAgo: 200),
-            block(22_000_000, hoursAgo: 100),
-            block(24_000_000, hoursAgo: 50),
+    /// A median reference, so one marathon does not distort the scale the way a max does.
+    @Test("typical is a median, not a maximum")
+    func typicalIsMedian() {
+        var scale = SessionScale()
+        scale.learn(from: [
+            block(5_000_000,  hoursAgo: 300),
+            block(6_000_000,  hoursAgo: 200),
+            block(7_000_000,  hoursAgo: 100),
+            block(90_000_000, hoursAgo: 50),   // the marathon
         ])
-        #expect(!est.isCalibrated, "a refusal well below typical usage is not evidence of a limit")
-        // Falls back to the largest observation plus headroom, so the gauge stays short of full.
-        #expect(est.ceiling == Int(24_000_000 * LimitEstimator.uncalibratedHeadroom))
+        #expect(scale.typical < 10_000_000, "the outlier must not become the reference")
+        #expect(scale.heaviest == 90_000_000)
     }
 
-    /// 529 means Anthropic's servers were overloaded. It says nothing about the user's quota
-    /// and must never move the ceiling.
-    @Test("service overload is not treated as a limit observation")
-    func overloadIgnored() {
-        var est = LimitEstimator()
-        // hitRateLimit is only ever set from a 429; a 529 leaves it false by construction.
-        est.learn(from: [
-            block(18_000_000, hoursAgo: 100),
-            block(26_000_000, hoursAgo: 50),
-        ])
-        #expect(!est.isCalibrated)
-        #expect(est.ceiling == Int(26_000_000 * LimitEstimator.uncalibratedHeadroom))
+    @Test("a typical session reads as roughly typical")
+    func typicalSessionReadsTypical() {
+        var scale = SessionScale()
+        scale.learn(from: (1...8).map { block(10_000_000, hoursAgo: Double($0) * 24) })
+        let current = block(10_000_000, hoursAgo: 0)
+        #expect(abs(scale.ratio(for: current) - 1.0) < 0.01)
     }
 
-    /// With no 429 on record there is no upper bound in the data at all — only proof the limit
-    /// is at least as high as the heaviest session. The ceiling therefore carries headroom, so
-    /// matching your own record reads as heavy but not as exhausted.
-    @Test("without a rate limit the ceiling carries headroom above the largest session")
-    func uncalibratedUsesMaximumPlusHeadroom() {
-        var est = LimitEstimator()
-        est.learn(from: [
-            block(8_000_000,  hoursAgo: 100),
-            block(19_000_000, hoursAgo: 60),
-            block(11_000_000, hoursAgo: 30),
-        ])
-        #expect(!est.isCalibrated)
-        #expect(est.ceiling == Int(19_000_000 * LimitEstimator.uncalibratedHeadroom))
-
-        let w = est.window(for: block(19_000_000, hoursAgo: 0))
-        #expect(abs(w.utilization - 0.8) < 0.01, "a record session reads ~80%, not 100%")
-        #expect(w.percent < 100)
-    }
-
-    @Test("an active session is never mistaken for a completed observation")
-    func activeBlocksIgnored() {
-        var est = LimitEstimator()
-        est.learn(from: [block(50_000_000, hoursAgo: 0)])   // still running
-        #expect(est.ceiling == LimitEstimator.minimumCeiling)
+    @Test("no history yields a floor rather than a divide-by-zero")
+    func emptyHistory() {
+        var scale = SessionScale()
+        scale.learn(from: [])
+        #expect(scale.typical == SessionScale.minimumTypical)
+        #expect(scale.window(for: nil).utilization == 0)
     }
 
     @Test("cache reads are weighted down so cache-heavy work isn't mistaken for heavy spend")
     func cacheReadsAreDiscounted() {
-        let cacheHeavy = TokenCounts(cacheRead: 1_000_000)
-        let fresh = TokenCounts(input: 1_000_000)
-        #expect(cacheHeavy.billableWeight < fresh.billableWeight)
-        #expect(cacheHeavy.billableWeight == 100_000)
+        #expect(TokenCounts(cacheRead: 1_000_000).billableWeight == 100_000)
+        #expect(TokenCounts(input: 1_000_000).billableWeight == 1_000_000)
     }
 
-    @Test("no history at all yields a floor rather than a divide-by-zero")
-    func emptyHistory() {
-        var est = LimitEstimator()
-        est.learn(from: [])
-        #expect(est.ceiling == LimitEstimator.minimumCeiling)
-        #expect(est.window(for: nil).utilization == 0)
-    }
-}
-
-@Suite("Gauge saturation")
-struct GaugeSaturationTests {
-
-    private func block(_ weight: Int, hoursAgo: Double, limited: Bool = false) -> SessionBlock {
-        let start = Date().addingTimeInterval(-hoursAgo * 3600)
-        return SessionBlock(start: start,
-                            end: start.addingTimeInterval(SessionBlocks.duration),
-                            tokens: TokenCounts(input: weight),
-                            hitRateLimit: limited)
-    }
-
-    /// The reported bug: the gauge sat at 100% indefinitely. The active session had grown past
-    /// every completed one — routine when working hard — and the ceiling was the largest
-    /// COMPLETED session, so the ratio pinned at 1.0 and asserted a limit that was never hit.
-    @Test("a record-setting active session does not peg the gauge at 100%")
-    func recordSessionDoesNotPeg() {
-        let active = block(40_000_000, hoursAgo: 0)
-        var est = LimitEstimator()
-        est.learn(from: [
-            block(10_000_000, hoursAgo: 200),
-            block(18_000_000, hoursAgo: 100),
-            block(22_000_000, hoursAgo: 40),
-            active,
-        ])
-        let w = est.window(for: active)
-        #expect(!est.isCalibrated)
-        #expect(w.percent < 100, "an unrefused session must never read as fully consumed")
-        #expect(w.percent > 60, "but it should still read as heavy")
-    }
-
-    /// Full means something. Without a real refusal the gauge must stay short of it.
-    @Test("100% is unreachable without a calibrated ceiling")
-    func fullRequiresEvidence() {
-        var est = LimitEstimator()
-        for weight in [5_000_000, 50_000_000, 500_000_000] {
-            let active = block(weight, hoursAgo: 0)
-            est.learn(from: [block(weight / 2, hoursAgo: 50), active])
-            #expect(est.window(for: active).percent < 100)
-        }
-    }
-
-    /// With a real refusal on record, reaching that level should read as full.
-    @Test("a calibrated ceiling can legitimately reach 100%")
-    func calibratedCanReachFull() {
-        var est = LimitEstimator()
-        est.learn(from: [
-            block(10_000_000, hoursAgo: 300),
-            block(20_000_000, hoursAgo: 200),
-            block(24_000_000, hoursAgo: 100, limited: true),
-        ])
-        #expect(est.isCalibrated)
-        #expect(est.window(for: block(24_000_000, hoursAgo: 0)).percent == 100)
+    /// Hundredths, so a heavy turn visibly moves the number instead of appearing frozen.
+    @Test("percentages carry two decimal places")
+    func precisePercent() {
+        let w = UsageWindow(kind: .session, utilization: 0.7342, confidence: .reported)
+        #expect(w.preciseText == "73.42%")
+        #expect(w.percent == 73)
     }
 }

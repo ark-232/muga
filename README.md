@@ -9,6 +9,8 @@ A black slab moulded into your screen edge that tells you the truth about what y
 
 macOS 26+ · Free · Open source · No account, no telemetry, no network calls
 
+<img src="docs/demo.gif" width="760" alt="Muga demo">
+
 </div>
 
 ---

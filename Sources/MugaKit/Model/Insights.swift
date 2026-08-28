@@ -171,7 +171,9 @@ public enum InsightBuilder {
     public static func build(records: [TranscriptRecord],
                              projects: [String: String] = [:],
                              pricing: PricingTable,
-                             toolErrors: [String: Int] = [:]) -> Insights {
+                             toolErrors: [String: Int] = [:],
+                             refusals: [TranscriptRecord.Refusal] = [],
+                             sessionStart: Date? = nil) -> Insights {
         var out = Insights()
         guard !records.isEmpty else { return out }
 
@@ -193,11 +195,6 @@ public enum InsightBuilder {
             out.webFetches += r.webFetches
             out.turns += 1
 
-            switch r.apiErrorStatus {
-            case "429": out.rateLimited += 1
-            case "529": out.overloaded += 1
-            default: break
-            }
 
             func add(_ dict: inout [String: Attribution], _ key: String?) {
                 guard let key, !key.isEmpty else { return }
@@ -229,14 +226,25 @@ public enum InsightBuilder {
         }
         out.thinkingCostUSD = thinkingCost
 
+        // Refusals arrive separately: they are synthetic turns with no usage, so the usage
+        // parser never sees them.
+        out.rateLimited = refusals.filter(\.isRateLimit).count
+        out.overloaded = refusals.filter(\.isOverload).count
+
         out.burnSeries = burnSeries(records: records)
 
-        // Cost inside the current 5-hour window, which is the number that actually answers
-        // "what is this session costing me".
-        let windowStart = Date().addingTimeInterval(-5 * 3600)
-        out.sessionCostUSD = records
-            .filter { $0.timestamp >= windowStart }
-            .reduce(0) { $0 + pricing.cost(of: $1.tokens, model: $1.modelID) }
+        // Cost inside the ACTIVE SESSION BLOCK — the same span the gauge measures.
+        //
+        // This previously used a fixed trailing five hours from now, which is a different window
+        // whenever the block opened later than five hours ago. Replaying a real case, the true
+        // block ran 18:00-19:30 and cost $47.89, while the trailing window reached back to 14:30
+        // and swept in the tail of the previous, already-closed block: $61.34, a 28% overcount
+        // sitting directly beside a gauge measuring something else.
+        if let start = sessionStart {
+            out.sessionCostUSD = records
+                .filter { $0.timestamp >= start }
+                .reduce(0) { $0 + pricing.cost(of: $1.tokens, model: $1.modelID) }
+        }
 
         out.byAgent = agents.values.sorted { $0.costUSD > $1.costUSD }
         out.bySkill = skills.values.sorted { $0.costUSD > $1.costUSD }

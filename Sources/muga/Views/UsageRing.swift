@@ -109,7 +109,7 @@ struct RingGroup: View {
             // 3/8/6/9 at 13pt, which is the opposite of what a glanceable readout needs.
             // Weight is the third severity channel.
             Text(label)
-                .font(.system(size: compact ? Theme.percentFont - 1 : Theme.percentFont,
+                .font(.system(size: compact ? Theme.percentFont - 2.5 : Theme.percentFont - 1.5,
                               weight: Theme.percentWeight(for: utilization)))
                 .monospacedDigit()
                 .contentTransition(.numericText(value: utilization))
@@ -119,8 +119,8 @@ struct RingGroup: View {
     }
 
     private var label: String {
-        guard window != nil else { return "--" }
-        return "\(Int((utilization * 100).rounded()))%"
+        guard let window else { return "--" }
+        return window.preciseText
     }
 
     /// Estimated values are dimmed rather than prefixed.

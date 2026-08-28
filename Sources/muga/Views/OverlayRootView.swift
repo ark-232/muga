@@ -20,9 +20,12 @@ struct OverlayRootView: View {
     /// Union of the slab and, when a detail is pinned, the callout.
     ///
     /// AppKit hit-testing is driven by this rect. If it covers only the slab then the callout
-    /// is transparent to the window server, which means a scroll wheel over it goes to whatever
-    /// is behind — so a scrollable detail could never actually be scrolled.
+    /// is transparent to the window server and a scroll wheel over it goes to whatever is
+    /// behind, so a scrollable detail could never be scrolled at all.
     @State private var calloutRect: CGRect = .zero
+
+    /// The rect last handed to AppKit, so tiny changes don't cause needless updates.
+    @State private var publishedRegion: CGRect = .zero
 
     private var edge: SlabEdge { state.preferences.edge }
 
@@ -62,9 +65,24 @@ struct OverlayRootView: View {
     private func publishInteractive() {
         let base = state.slabRect
         guard base != .zero else { return }
-        let region = state.detailProvider != nil && calloutRect != .zero
+        var region = state.detailProvider != nil && calloutRect != .zero
             ? base.union(calloutRect)
             : base
+
+        // Pad generously. The callout's measured frame shifts by a point or two as its content
+        // scrolls, and re-publishing the hit region mid-gesture makes AppKit drop the scroll —
+        // which showed up as being able to scroll down but never back up. Padding plus the
+        // threshold below keeps the region stable for the whole gesture.
+        region = region.insetBy(dx: -10, dy: -10)
+
+        // Ignore sub-threshold churn so a scrolling callout cannot retrigger this.
+        let moved = abs(region.minX - publishedRegion.minX) > 8
+            || abs(region.minY - publishedRegion.minY) > 8
+            || abs(region.width - publishedRegion.width) > 8
+            || abs(region.height - publishedRegion.height) > 8
+        guard moved else { return }
+
+        publishedRegion = region
         onSlabRect(region)
     }
 

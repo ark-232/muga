@@ -190,6 +190,15 @@ public struct UsageWindow: Codable, Sendable, Hashable {
     }
 
     public var percent: Int { Int((utilization * 100).rounded()) }
+
+    /// Two decimal places.
+    ///
+    /// A whole-number percentage hides movement: during a heavy turn the figure can climb for
+    /// half a minute without the display changing, which reads as frozen. Hundredths make the
+    /// gauge visibly live.
+    public var preciseText: String {
+        String(format: "%.2f%%", min(utilization, 9.99) * 100)
+    }
 }
 
 /// Everything the UI needs about one provider at one instant.
