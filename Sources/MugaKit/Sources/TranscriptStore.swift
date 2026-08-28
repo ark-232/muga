@@ -150,4 +150,22 @@ public struct TranscriptStore: Sendable {
         out.uniqueRequests = byRequest.count
         return out
     }
+
+    /// Deduplicated records, for callers that need the individual turns rather than a sum
+    /// (session-block construction, burn-rate forecasting). Same last-write-wins rule.
+    public func records(files: [TranscriptFile], since: Date? = nil) -> [TranscriptRecord] {
+        var byRequest: [String: TranscriptRecord] = [:]
+        var unkeyed: [TranscriptRecord] = []
+
+        for file in files {
+            guard let reader = try? LineReader(url: file.url) else { continue }
+            while let line = try? reader.next() {
+                guard let rec = TranscriptRecord.parse(line: line, pathIsSubagent: file.isSubagent)
+                else { continue }
+                if let since, rec.timestamp < since { continue }
+                if let rid = rec.requestID { byRequest[rid] = rec } else { unkeyed.append(rec) }
+            }
+        }
+        return (Array(byRequest.values) + unkeyed).sorted { $0.timestamp < $1.timestamp }
+    }
 }

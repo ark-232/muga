@@ -75,3 +75,68 @@ struct PricingTests {
         }
     }
 }
+
+@Suite("Limit estimation")
+struct LimitEstimatorTests {
+
+    @Test("percentile interpolates rather than snapping to a sample")
+    func percentileMath() {
+        let xs = [10, 20, 30, 40, 50]
+        #expect(LimitEstimator.percentile(xs, 0.0) == 10)
+        #expect(LimitEstimator.percentile(xs, 1.0) == 50)
+        #expect(LimitEstimator.percentile(xs, 0.5) == 30)
+        #expect(LimitEstimator.percentile([42], 0.9) == 42)
+        #expect(LimitEstimator.percentile([], 0.9) == 0)
+    }
+
+    /// The real failure this guards against: one 8x outlier session in the observed history
+    /// pinned every ordinary session at ~5% when the ceiling was the maximum.
+    @Test("a single outlier session does not suppress the gauge")
+    func outlierDoesNotDominate() {
+        let now = Date()
+        func block(_ weight: Int, hoursAgo: Double) -> SessionBlock {
+            let start = now.addingTimeInterval(-hoursAgo * 3600)
+            return SessionBlock(start: start,
+                                end: start.addingTimeInterval(SessionBlocks.duration),
+                                tokens: TokenCounts(input: weight))
+        }
+        // Twelve ordinary sessions and one marathon, all completed.
+        var blocks = (1...12).map { block(10_000_000, hoursAgo: Double($0) * 24 + 48) }
+        blocks.append(block(80_000_000, hoursAgo: 400))
+
+        var est = LimitEstimator()
+        est.learn(from: blocks)
+
+        // The ceiling tracks ordinary sessions, not the marathon.
+        #expect(est.learnedCeiling < 40_000_000)
+        #expect(est.learnedCeiling >= 10_000_000)
+
+        let current = block(10_000_000, hoursAgo: 0)
+        let w = est.window(for: current)
+        #expect(w.utilization > 0.5, "a typical session should read as substantial, not ~5%")
+        #expect(w.confidence == .estimated)
+    }
+
+    @Test("cache reads are weighted down so cache-heavy work isn't mistaken for heavy spend")
+    func cacheReadsAreDiscounted() {
+        let cacheHeavy = TokenCounts(cacheRead: 1_000_000)
+        let fresh = TokenCounts(input: 1_000_000)
+        #expect(cacheHeavy.billableWeight < fresh.billableWeight)
+        #expect(cacheHeavy.billableWeight == 100_000)
+    }
+
+    @Test("the estimator follows lighter habits down instead of latching high")
+    func ceilingCanFall() {
+        let now = Date()
+        func block(_ w: Int, _ hoursAgo: Double) -> SessionBlock {
+            let s = now.addingTimeInterval(-hoursAgo * 3600)
+            return SessionBlock(start: s, end: s.addingTimeInterval(SessionBlocks.duration),
+                                tokens: TokenCounts(input: w))
+        }
+        var est = LimitEstimator()
+        est.learn(from: (1...10).map { block(50_000_000, Double($0) * 24 + 48) })
+        let high = est.learnedCeiling
+        est.learn(from: (1...10).map { block(5_000_000, Double($0) * 24 + 48) })
+        #expect(est.learnedCeiling < high)
+    }
+}

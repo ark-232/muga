@@ -11,6 +11,18 @@ public enum Provider: String, Codable, Sendable, CaseIterable, Hashable {
         case .codex:  "Codex"
         }
     }
+
+    /// SF Symbol shown inside the ring.
+    ///
+    /// Deliberately generic system symbols rather than vendor logos: a third-party utility
+    /// reproducing another company's mark invites a trademark complaint, and system symbols
+    /// carry the weight and optical alignment of the rest of the OS for free.
+    public var symbolName: String {
+        switch self {
+        case .claude: "sparkle"
+        case .codex:  "chevron.left.forwardslash.chevron.right"
+        }
+    }
 }
 
 /// Whether a number came from the provider's own servers or was derived locally.
@@ -77,6 +89,18 @@ public struct TokenCounts: Codable, Sendable, Hashable {
 
     /// Output that was not reasoning.
     public var visibleOutput: Int { max(0, output - thinking) }
+
+    /// Tokens weighted the way they are billed, so a cache-heavy session is not mistaken for
+    /// an expensive one.
+    ///
+    /// Cache reads are ~10% the price of fresh input across every Anthropic model, and they
+    /// dominate real usage by two orders of magnitude (96% of input traffic on the corpus this
+    /// was built against). Measuring a session in raw totals therefore says almost nothing about
+    /// how much of the limit was consumed; this weighting tracks actual resource use closely
+    /// enough to drive a gauge.
+    public var billableWeight: Int {
+        input + output + cacheCreation + Int(Double(cacheRead) * 0.1)
+    }
 
     /// Share of input served from cache. Drives the "cache efficiency" readout; high is good
     /// and is the number that explains why a long session costs less than users fear.
