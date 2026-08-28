@@ -65,6 +65,17 @@ final class AppState {
         self.preferences = preferences
     }
 
+    /// A state seeded with a fixed snapshot, for rendering marketing shots and previews without
+    /// touching the user's real data.
+    static func demo(_ snapshot: UsageSnapshot) -> AppState {
+        var prefs = Preferences()
+        prefs.slots = [ProviderSlot(provider: .claude, enabled: true),
+                       ProviderSlot(provider: .codex, enabled: false)]
+        let state = AppState(preferences: prefs)
+        state.claude = snapshot
+        return state
+    }
+
     var orderedProviders: [Provider] { preferences.activeProviders }
 
     func snapshot(for provider: Provider) -> UsageSnapshot {

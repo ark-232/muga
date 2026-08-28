@@ -45,6 +45,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--export-deck"),
+           i + 1 < CommandLine.arguments.count {
+            PreviewRender.exportDeckAssets(into: CommandLine.arguments[i + 1])
+            NSApp.terminate(nil)
+            return
+        }
         if let i = CommandLine.arguments.firstIndex(of: "--export-icon"),
            i + 1 < CommandLine.arguments.count {
             PreviewRender.exportIconSet(into: CommandLine.arguments[i + 1])

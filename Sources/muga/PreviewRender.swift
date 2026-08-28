@@ -33,6 +33,101 @@ enum PreviewRender {
         print("wrote \(variants.count) icon sizes")
     }
 
+    /// Marketing shots, rendered rather than screenshotted.
+    ///
+    /// Screenshotting the running app would capture whatever happens to be on the desktop
+    /// behind it, which is both visually noisy and a privacy problem for anyone producing
+    /// assets from their own machine. Rendering the same views over a controlled background
+    /// gives a clean, repeatable image with nothing personal in it.
+    static func exportDeckAssets(into directory: String) {
+        let dir = URL(fileURLWithPath: directory)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        write(heroShot, to: dir.appending(path: "hero.png"), scale: 2)
+        write(analyticsShot, to: dir.appending(path: "analytics.png"), scale: 2)
+        write(iconSheet, to: dir.appending(path: "icon-sheet.png"), scale: 2)
+        write(rampSheet, to: dir.appending(path: "ramp.png"), scale: 2)
+        print("wrote deck assets")
+    }
+
+    /// A representative snapshot, so the shots show a realistic state rather than zeros.
+    private static var demoSnapshot: UsageSnapshot {
+        var snap = UsageSnapshot(
+            provider: .claude,
+            windows: [
+                UsageWindow(kind: .session, utilization: 0.73,
+                            resetsAt: Date().addingTimeInterval(51 * 60), confidence: .reported),
+                UsageWindow(kind: .weekly, utilization: 0.41,
+                            resetsAt: Date().addingTimeInterval(9 * 3600), confidence: .reported),
+                UsageWindow(kind: .weeklyOpus, utilization: 0.21,
+                            resetsAt: Date().addingTimeInterval(9 * 3600), confidence: .relative),
+            ],
+            models: [
+                ModelUsage(modelID: "claude-opus-4-8",
+                           tokens: TokenCounts(input: 2_100_000, output: 2_300_000,
+                                               cacheCreation: 14_000_000, cacheRead: 320_000_000,
+                                               thinking: 840_000),
+                           costUSD: 402.73),
+                ModelUsage(modelID: "claude-sonnet-5",
+                           tokens: TokenCounts(input: 900_000, output: 1_400_000,
+                                               cacheCreation: 6_000_000, cacheRead: 140_000_000),
+                           costUSD: 63.14),
+            ],
+            subagentTokens: TokenCounts(cacheRead: 347_400_000),
+            isActive: true)
+
+        var i = Insights()
+        i.contextUsedPercent = 0.52
+        i.contextWindowSize = 200_000
+        i.sessionCostUSD = 127
+        i.burnSeries = [2, 5, 3, 8, 4, 11, 7, 14, 9, 18, 12, 22, 16, 27]
+        i.cacheHitRate = 0.96
+        i.thinkingShare = 0.35
+        i.thinkingCostUSD = 69
+        i.byAgent = [
+            Attribution(name: "general-purpose", costUSD: 274.04, turns: 2903),
+            Attribution(name: "workflow-subagent", costUSD: 219.73, turns: 1948),
+            Attribution(name: "Explore", costUSD: 24.93, turns: 249),
+        ]
+        i.bySkill = [
+            Attribution(name: "ahots", costUSD: 12.34, turns: 72),
+            Attribution(name: "task-triage", costUSD: 3.55, turns: 14),
+        ]
+        i.tools = [
+            ToolStat(name: "WebFetch", calls: 1118, errors: 199),
+            ToolStat(name: "Bash", calls: 3103, errors: 99),
+        ]
+        i.rateLimited = 2
+        i.webSearches = 280
+        snap.insights = i
+        return snap
+    }
+
+    private static var backdrop: some View {
+        LinearGradient(
+            colors: [Color(red: 0.10, green: 0.11, blue: 0.18),
+                     Color(red: 0.04, green: 0.04, blue: 0.06)],
+            startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    /// The slab in situ, bleeding off the right edge exactly as it does on a real display.
+    private static var heroShot: some View {
+        ZStack(alignment: .trailing) {
+            backdrop
+            SlabView(state: AppState.demo(demoSnapshot), edge: .rightEdge)
+        }
+        .frame(width: 620, height: 420)
+    }
+
+    private static var analyticsShot: some View {
+        ZStack(alignment: .center) {
+            backdrop
+            CalloutView(provider: .claude, snapshot: demoSnapshot, showDetail: true, tailY: 34)
+                .padding(28)
+        }
+        .frame(width: 460, height: 760)
+    }
+
     static func run(into directory: String) {
         let dir = URL(fileURLWithPath: directory)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

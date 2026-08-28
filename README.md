@@ -1,68 +1,95 @@
+<div align="center">
+
 # Muga
 
 **See the line before you cross it.**
 
-A notch-native usage monitor for AI coding assistants. One ring per provider, hanging beside
-the MacBook notch. Hover to peek, click for session and weekly limits, per-model breakdown,
-live token counts, and cost.
+A notch-native usage monitor for AI coding assistants.
+A black slab moulded into your screen edge that tells you the truth about what your agents are doing.
 
-Free, open source, macOS 26+.
+macOS 26+ · Free · Open source · No account, no telemetry, no network calls
+
+</div>
 
 ---
 
+## What it is
+
+A slab moulded into the right edge of your display — the same S-curve profile the MacBook notch
+uses where it meets the menu bar. It carries:
+
+- a **ring** whose colour encodes headroom, green through red
+- a **context-window meter**, so you know before a compaction hits
+- a **burn sparkline** of the current 5-hour window
+- **session cost** and a **reset countdown**
+
+Hover a ring for limit bars. Click to pin a panel with the analytics.
+
 ## Why another one of these
 
-There are a lot of these. `ccusage` is excellent and does 43k downloads a week; CodexBar covers
-69 providers. If you want a number in a terminal, use those.
+There are a lot of these. `ccusage` is excellent. CodexBar covers 69 providers. If you want a
+number in a terminal, use those.
 
 Muga exists for two reasons.
 
-**It is built to be looked at.** The motion is the point: springs rather than keyframes, a
-transform origin anchored to the pill's own rect, counters throttled so they read as alive
-rather than jittery, and nothing animating at all when nothing is happening.
+### It gets the numbers right
 
-**It is careful about being correct.** Building it turned up several ways the obvious
-implementation gets the numbers wrong. Those are documented in [DATA.md](DATA.md) with the
-measurements behind them. The short version:
+Reverse-engineering the Claude Code binary turned up something better than any estimate: the
+**statusline payload already carries the CLI's own parsed rate-limit figures**, taken from the
+`anthropic-ratelimit-unified-*` response headers on every turn. A statusline command is a
+documented first-party extension point, so reading it needs no credential, no undocumented
+endpoint, and no terms-of-service exposure — and it is the same number `/usage` prints.
 
-- **Deduplicate keeping the last record per `requestId`, not the first.** Claude Code rewrites a
-  record when a turn finishes. Only `output_tokens` changes. Keeping the first copy undercounts
-  output by **294%**, and output is the expensive half of the bill.
-- **Never show `input_tokens` as "tokens in".** It is a streaming snapshot. Over one measured
-  week it summed to 316,612 against 1,060,458,218 of actual input traffic — off by a factor
-  of ~3,350.
-- **Price the 5-minute and 1-hour ephemeral caches separately.** The 1-hour rate is 1.6x higher.
-  Collapsing them misprices every long session.
-- **Weight cache reads down when gauging a session.** They are a tenth the price and 96% of the
-  volume; counting them at face value makes the gauge meaningless.
-- **Count subagents.** They were **62%** of all tokens on the corpus this was built against, and
-  are invisible in every other tool I compared with.
+Muga installs a statusline shim that **chains** to whatever you already had, then reads those
+figures directly. Percentages are marked *reported*, not estimated.
 
-## Honesty about the numbers
+Where that isn't available, it falls back to a local estimate — and is honest about it. Building
+this turned up several ways the obvious implementation gets the numbers wrong, all documented
+with measurements in [DATA.md](DATA.md):
 
-Anthropic does not publish per-plan token ceilings, so no tool reading local files can know your
-true percentage. Muga infers one from your own history (the 90th percentile of completed
-sessions, in cache-weighted tokens) and **says so**: estimated values draw a dashed ring track
-and carry a `~` prefix. Server-reported values, which Codex supplies directly, draw a solid
-track and no tilde.
+- **Deduplicate keeping the LAST record per `requestId`.** Claude Code rewrites a record when a
+  turn finishes; only `output_tokens` changes. Keeping the first copy undercounts output by
+  **294%**, and output is the expensive half of the bill.
+- **Never show `input_tokens` as "tokens in".** It is a streaming snapshot. Over one measured week
+  it summed to 316,612 against 1,060,458,218 of actual input traffic — off by ~3,350×.
+- **Price the 5-minute and 1-hour ephemeral caches separately.** The 1-hour rate is 1.6× higher.
+- **Count subagents.** They were **62%** of all tokens on the corpus this was built against.
+- **A percentage needs a real denominator.** Providers do not publish plan ceilings, so an
+  estimate is a comparison against your own history, not a share of a limit. Muga treats a `429`
+  as a direct ceiling observation, rejects ones that arrive during ordinary-sized windows as
+  transient throttles, never counts a `529` (that is service overload, not your quota), and
+  clamps — so it can never claim you exceeded a limit you never hit.
 
-You will not find a confident-looking number here that is secretly a guess.
+### It shows things nothing else does
 
-## What it reads
+All verified against a real 2.4 GB corpus:
 
-Local files your assistants already write, and nothing else:
-
-| Provider | Source |
+| | |
 |---|---|
-| Claude Code | `~/.claude/projects/**/*.jsonl`, `~/.claude/stats-cache.json` |
-| Codex | `~/.codex/sessions/**/rollout-*.jsonl` |
+| **Named subagent spend** | `general-purpose` cost $274 across 2,903 turns. Subagents are the majority of spend and every other tool leaves them anonymous. |
+| **Cost per skill** | Which of your skills is expensive. Appears in no other tool. |
+| **Thinking-token share** | 35% of output was reasoning, costing $69. |
+| **Tool error rates** | `WebFetch` fails 18% across 1,118 calls. Needs *both* record types — the call is on the assistant record, the failure comes back on a user record — so a reader that parses only assistant turns reports 0% forever. |
+| **Context-window pressure** | Live, from the CLI itself. |
+| **Rate-limit and overload counts** | How often you were actually throttled. |
+| **Cost per git branch** | What a feature cost before it merged. |
 
-It does **not** read `~/.codex/auth.json`, does not touch the Keychain, and makes no network
-requests. Anthropic's February 2026 terms prohibit third-party use of subscription OAuth
-credentials outside Claude Code and claude.ai; the exact-percentage endpoint requires exactly
-those credentials, so it is not part of the default build.
+Cost figures are API-equivalent estimates, not your bill, and are labelled that way.
+
+## Privacy
+
+The slab sets `sharingType = .none`, so it is **excluded from screenshots, screen recordings and
+screen shares**. Your usage and spend are not visible when you present.
+
+Muga reads only local files your own tools already write. It makes no network requests.
 
 ## Install
+
+```sh
+brew install --cask ark-232/tap/muga
+```
+
+Or from source:
 
 ```sh
 git clone https://github.com/ark-232/muga
@@ -71,8 +98,13 @@ cd muga
 open build/Muga.app
 ```
 
-Requires macOS 26 and Xcode 26. Works on Macs without a notch: the pill docks under the menu
-bar instead.
+Then open Settings and install the statusline hook for exact figures. It chains to your existing
+statusline and can be removed cleanly.
+
+## Placement
+
+Right edge, left edge, or hanging beside the notch. Optional minimise to a sliver that reveals on
+hover. Works on Macs without a notch.
 
 ## Diagnostics
 
@@ -81,20 +113,23 @@ swift run muga-cli diagnose
 ```
 
 Reports what the engine actually sees — file counts, parse throughput, token totals, per-model
-cost. Prints counts and shapes only, never prompt content or credentials. Include its output in
-bug reports.
+cost, and the full insight breakdown. Counts and shapes only, never prompt content or
+credentials. Include its output in bug reports.
 
 ## Development
 
 ```sh
-swift build          # engine + app
-swift test           # 25 tests, Swift Testing
-swift run muga-cli   # diagnostics
-./scripts/build-pricing-table.py --output Sources/MugaKit/Pricing/model-prices.json
+swift build           # engine + app
+swift test            # 38 tests, Swift Testing
+swift run muga-cli    # diagnostics
+./build/Muga.app/Contents/MacOS/Muga --render <dir>       # component sheets
+./build/Muga.app/Contents/MacOS/Muga --export-icon <dir>  # iconset for iconutil
 ```
 
-`MugaKit` is the engine: pure logic, no AppKit, fully testable. `muga` is the app. `muga-cli` is
-the headless companion.
+`MugaKit` is the engine: pure logic, no AppKit, fully testable. `muga` is the app.
+`muga-statusline` is the shim. `muga-cli` is the headless companion.
+
+Design decisions and their measurements are in [DESIGN.md](DESIGN.md) and [DATA.md](DATA.md).
 
 ## Name
 
