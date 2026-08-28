@@ -28,10 +28,10 @@ enum Theme {
     // MARK: Slab geometry (points; reference measured at ~3.2 px per point)
 
     static let slabWidth: CGFloat = 58
-    static let slabEdgeRadius: CGFloat = 28      // concave, meets the screen edge
-    static let slabLeadingRadius: CGFloat = 30   // convex shoulder; the two sum to the slab width
-    static let slabTopPadding: CGFloat = 20
-    static let slabBottomPadding: CGFloat = 20
+    static let slabEdgeRadius: CGFloat = 30      // concave, meets the screen edge
+    static let slabLeadingRadius: CGFloat = 28   // convex shoulder; the two sum to the slab width
+    static let slabTopPadding: CGFloat = 34
+    static let slabBottomPadding: CGFloat = 34
 
     // MARK: Ring geometry
 
@@ -40,7 +40,7 @@ enum Theme {
     static let ringFace: CGFloat = 25            // inner dark disc
     static let markSize: CGFloat = 15
     static let percentFont: CGFloat = 13
-    static let groupSpacing: CGFloat = 22        // between one ring group and the next
+    static let groupSpacing: CGFloat = 30        // between one ring group and the next
     static let percentGap: CGFloat = 5           // ring bottom to its percentage
 
     // MARK: Callout

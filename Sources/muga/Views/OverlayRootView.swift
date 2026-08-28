@@ -83,9 +83,10 @@ struct OverlayRootView: View {
                     .combined(with: .opacity)
                     .combined(with: .offset(x: onLeftEdge ? -14 : 14))
                 )
-                // Never intercepts the pointer: moving onto the callout must not read as
-                // leaving the slab, and clicks belong to whatever is underneath.
-                .allowsHitTesting(false)
+                // A hover peek must never intercept the pointer, or moving toward it would
+                // read as leaving the slab and it would close under the cursor. A pinned
+                // detail is the opposite: the user is going to move onto it to read it.
+                .allowsHitTesting(state.detailProvider != nil)
         }
     }
 }

@@ -89,10 +89,12 @@ final class AppState {
     private var lastActivity: Date?
 
     func hoverProvider(_ provider: Provider?) {
+        // A pinned detail is not a hover state and must not follow the pointer. Once the user
+        // has clicked a ring open, moving the mouse away has to leave it there — otherwise the
+        // extra data is unreadable, because reading it means moving the pointer off the slab.
+        guard detailProvider == nil else { return }
         withAnimation(provider == nil ? Theme.collapse : Theme.peek) {
             hoveredProvider = provider
-            // Leaving the slab entirely closes any opened detail too.
-            if provider == nil { detailProvider = nil }
         }
     }
 
@@ -102,10 +104,18 @@ final class AppState {
         }
     }
 
+    /// Called when the pointer leaves the slab. Clears the hover peek only; a pinned detail
+    /// survives until it is explicitly dismissed.
     func dismissCallout() {
+        guard detailProvider == nil else { return }
+        withAnimation(Theme.collapse) { hoveredProvider = nil }
+    }
+
+    /// Explicit close: clicking the ring again, clicking away, or Escape.
+    func closeDetail() {
         withAnimation(Theme.collapse) {
-            hoveredProvider = nil
             detailProvider = nil
+            hoveredProvider = nil
         }
     }
 

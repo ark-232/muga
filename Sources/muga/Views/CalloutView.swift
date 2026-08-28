@@ -15,6 +15,13 @@ struct CalloutView: View {
     /// Tail points left, for a slab on the left screen edge.
     var tailOnLeading: Bool = false
 
+    /// Ceiling for the pinned detail.
+    ///
+    /// With the analysis layer the card runs past the height of a laptop display, so it has to
+    /// scroll rather than grow. The limit windows stay pinned above the scroll area — they are
+    /// the reason the card was opened and must never be the part that scrolls away.
+    private var detailMaxHeight: CGFloat { 420 }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
             header
@@ -27,7 +34,14 @@ struct CalloutView: View {
                     .foregroundStyle(Theme.secondaryText.opacity(0.8))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if showDetail { detail }
+            if showDetail {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 7) { detail }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: detailMaxHeight)
+                .scrollBounceBehavior(.basedOnSize)
+            }
         }
         // Generous headroom above the mark. At 14pt the header crowded the bubble's top edge;
         // the reference leaves noticeably more air above the title than below it.
@@ -63,7 +77,7 @@ struct CalloutView: View {
         Divider().overlay(Color.white.opacity(0.10))
 
         let t = snapshot.totalTokens
-        VStack(alignment: .leading, spacing: 7) {
+        Group {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text(Format.tokens(t.total))
                     .font(.system(size: 21, weight: .semibold, design: .rounded))
@@ -198,17 +212,20 @@ struct WindowRow: View {
             }
             .frame(height: 5)
             Text("\(percentText) Used")
-                .font(.system(size: 10.5))
+                .font(.system(size: 10.5,
+                              weight: window.utilization >= 0.9 ? .semibold : .regular))
                 .monospacedDigit()
                 .contentTransition(.numericText(value: window.utilization))
-                .foregroundStyle(Theme.secondaryText)
+                .foregroundStyle(window.confidence.isExact
+                                 ? Theme.primaryText.opacity(0.85)
+                                 : Theme.secondaryText)
         }
         .animation(Theme.ringValue, value: window.utilization)
     }
 
-    private var percentText: String {
-        window.confidence.isExact ? "\(window.percent)%" : "~\(window.percent)%"
-    }
+    /// No tilde: estimated values are dimmed instead, matching the ring, and the note beneath
+    /// the bars says so in words. A tilde at this size is easy to lose beside a percent sign.
+    private var percentText: String { "\(window.percent)%" }
 
     private var resetText: String {
         guard let reset = window.resetsAt else { return "" }

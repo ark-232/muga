@@ -34,9 +34,10 @@ struct SlabView: View {
                                                   + Theme.ringOuter / 2])
                         }
                     }
-                    // No .onHover here: it never fires while the app is inactive, which for an
-                    // agent app is always. Hover is resolved from AppKit tracking instead.
-                    .onTapGesture { state.toggleDetail(for: provider) }
+                    // Neither hover nor tap is handled here. `.onHover` never fires while the
+                    // app is inactive, which for an agent app is always, and a per-ring tap
+                    // misses the slab's padding. Both are resolved from AppKit against the
+                    // ring anchors this view publishes.
             }
         }
         .padding(.top, Theme.slabTopPadding)

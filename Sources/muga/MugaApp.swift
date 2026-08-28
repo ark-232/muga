@@ -26,6 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var settingsWindow: NSWindow?
     private var hoverTask: Task<Void, Never>?
+    /// Watches for a click anywhere else while a detail is pinned open.
+    private var outsideClickMonitor: Any?
 
     // MARK: Lifecycle
 
@@ -81,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         state.stopRefreshing()
         hoverTask?.cancel()
+        if let monitor = outsideClickMonitor { NSEvent.removeMonitor(monitor) }
         for panel in panels { panel.orderOut(nil) }
         panels.removeAll()
     }
@@ -236,10 +239,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             panel.hoverView.onMouseMove = { [weak self, weak panel] point in
                 MainActor.assumeIsolated {
-                    guard let self, let panel, let container = panel.contentView else { return }
-                    // AppKit is bottom-left origin; the slab rect was measured top-left.
-                    let topDownY = container.bounds.height - point.y
-                    let provider = self.state.provider(atSlabY: topDownY)
+                    guard let self, panel != nil else { return }
+                    // The tracking view is flipped, so this is already top-left origin.
+                    let provider = self.state.provider(atSlabY: point.y)
                     if provider != self.state.hoveredProvider {
                         self.state.hoverProvider(provider)
                     }
@@ -247,6 +249,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             // Right-click works here even though the panel never becomes key: key status gates
             // keyboard focus, not mouse delivery.
+            panel.setLeftClickHandler { [weak self, weak panel] point in
+                MainActor.assumeIsolated {
+                    guard let self, panel != nil else { return }
+                    // Already top-left origin: the hosting view is flipped.
+                    guard let provider = self.state.provider(atSlabY: point.y) else { return }
+                    self.state.toggleDetail(for: provider)
+                    self.updateOutsideClickMonitor()
+                }
+            }
             panel.setRightClickHandler { [weak self, weak panel] location in
                 MainActor.assumeIsolated {
                     guard let self, let panel, let view = panel.contentView else { return }
@@ -257,6 +268,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             panel.orderFrontRegardless()
             panels.append(panel)
+        }
+    }
+
+    /// Dismisses a pinned detail when the user clicks away.
+    ///
+    /// The panel never becomes key, so it receives no keyDown and Escape cannot reach it. A
+    /// global monitor is the only way to notice a click that lands somewhere else — and it is
+    /// observation only: the event is not consumed, so whatever the user actually clicked still
+    /// gets it.
+    private func updateOutsideClickMonitor() {
+        let pinned = state.detailProvider != nil
+        if pinned, outsideClickMonitor == nil {
+            outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(
+                matching: [.leftMouseDown, .rightMouseDown]
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.state.closeDetail()
+                    self.updateOutsideClickMonitor()
+                }
+            }
+        } else if !pinned, let monitor = outsideClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            outsideClickMonitor = nil
         }
     }
 

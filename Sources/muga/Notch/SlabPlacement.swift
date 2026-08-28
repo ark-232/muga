@@ -16,7 +16,9 @@ enum SlabGeometry {
     /// SwiftUI spring.
     static let panelWidth: CGFloat = Theme.slabWidth + Theme.calloutWidth
         + Theme.calloutTailWidth + Theme.calloutGap + 40
-    static let panelHeight: CGFloat = 620
+    /// Tall enough for the slab plus a pinned detail callout, which is considerably taller
+    /// than the hover peek.
+    static let panelHeight: CGFloat = 860
 
     static func menuBarHeight(of screen: NSScreen) -> CGFloat {
         let inset = screen.safeAreaInsets.top
@@ -43,11 +45,17 @@ enum SlabGeometry {
 
         switch edge {
         case .besideNotch:
+            // Sit just under the menu bar. The panel is deliberately tall so a pinned detail
+            // has somewhere to go; the slab itself stays anchored at the top of it.
             let bar = menuBarHeight(of: screen)
+            let available = frame.height - bar - 12
+            let height = min(size.height, available)
             let origin = CGPoint(x: frame.maxX - size.width,
-                                 y: frame.maxY - bar - size.height)
-            return SlabPlacement(panelFrame: CGRect(origin: origin, size: size),
-                                 resolvedEdge: edge, hasNotch: notch)
+                                 y: frame.maxY - bar - height)
+            return SlabPlacement(
+                panelFrame: CGRect(origin: origin,
+                                   size: CGSize(width: size.width, height: height)),
+                resolvedEdge: edge, hasNotch: notch)
 
         case .rightEdge:
             let centreY = frame.midY - preferences.verticalOffset
@@ -70,6 +78,9 @@ enum SlabGeometry {
     private static func clampY(_ y: CGFloat, size: CGSize, in frame: CGRect) -> CGFloat {
         let topLimit = frame.maxY - 40 - size.height
         let bottomLimit = frame.minY + 24
+        // A panel taller than the usable area cannot satisfy both limits; prefer the top so the
+        // slab never slides under the menu bar.
+        guard topLimit > bottomLimit else { return topLimit }
         return min(max(y, bottomLimit), topLimit)
     }
 

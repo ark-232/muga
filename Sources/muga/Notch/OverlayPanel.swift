@@ -5,6 +5,7 @@ import SwiftUI
 protocol InteractiveRectHosting: AnyObject {
     func setInteractiveRect(_ rect: CGRect)
     func setRightClickHandler(_ handler: @escaping (NSPoint) -> Void)
+    func setLeftClickHandler(_ handler: @escaping (NSPoint) -> Void)
 }
 
 /// Hosting view that lets clicks fall through its transparent regions.
@@ -17,9 +18,13 @@ protocol InteractiveRectHosting: AnyObject {
 final class PassthroughHostingView<Content: View>: NSHostingView<Content>, InteractiveRectHosting {
     var interactiveRect: CGRect = .zero
     var onRightClick: ((NSPoint) -> Void)?
+    /// Left-click position, so the provider under the pointer can be resolved the same way
+    /// hover resolves it.
+    var onLeftClick: ((NSPoint) -> Void)?
 
     func setInteractiveRect(_ rect: CGRect) { interactiveRect = rect }
     func setRightClickHandler(_ handler: @escaping (NSPoint) -> Void) { onRightClick = handler }
+    func setLeftClickHandler(_ handler: @escaping (NSPoint) -> Void) { onLeftClick = handler }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard interactiveRect.contains(point) else { return nil }
@@ -40,6 +45,21 @@ final class PassthroughHostingView<Content: View>: NSHostingView<Content>, Inter
         }
         onRightClick?(event.locationInWindow)
     }
+
+    /// Clicks are resolved from the pointer's Y against the ring anchors, exactly as hover is.
+    ///
+    /// A SwiftUI `onTapGesture` on each ring only covers the ring's own frame, so clicking the
+    /// slab's padding — a third of its area, and the easiest place to hit — did nothing. Going
+    /// through AppKit makes the whole slab a target and keeps click and hover from disagreeing
+    /// about which provider is under the pointer.
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard interactiveRect.contains(point) else {
+            super.mouseDown(with: event)
+            return
+        }
+        onLeftClick?(point)
+    }
 }
 
 /// Reports mouse enter/exit for a rect regardless of application activation state.
@@ -48,6 +68,15 @@ final class PassthroughHostingView<Content: View>: NSHostingView<Content>, Inter
 /// agent is *never* the active app, so `onHover` would appear to work in a test harness and do
 /// nothing in production. `NSTrackingArea` with `.activeAlways` is the only reliable route.
 final class HoverTrackingView: NSView {
+    /// Share SwiftUI's top-left origin.
+    ///
+    /// This is why hovering the lower ring reported the upper provider: `NSHostingView` is
+    /// flipped and a plain `NSView` is not, so the identical "which ring is under the pointer"
+    /// maths ran on two different coordinate systems. In the unflipped one a low ring produces
+    /// a small y, which then matched the topmost anchor. Flipping here makes every mouse path
+    /// in the panel agree, instead of correcting for the difference at each call site.
+    override var isFlipped: Bool { true }
+
     var onHoverChange: ((Bool) -> Void)?
     /// Pointer position within the view, in AppKit (bottom-left origin) coordinates.
     ///
@@ -118,13 +147,22 @@ final class OverlayPanel: NSPanel {
         isMovable = false
         isReleasedWhenClosed = false
         animationBehavior = .none
+        // Off by default on NSWindow. Without it `mouseMoved` never arrives, so hover freezes
+        // on whichever ring the pointer happened to be nearest when it crossed the slab's edge
+        // and never updates as it travels down — which reads as the rings being swapped.
+        acceptsMouseMovedEvents = true
         // Keep the slab out of screenshots, screen recordings and screen shares.
         //
-        // Without this the overlay is captured like any other window, so anyone you present
-        // to sees your usage percentages and spend — on a call, in a recorded demo, in every
-        // Cmd-Shift-4. That is a privacy leak the user never opted into, and the default has
-        // to be exclusion.
-        sharingType = .none
+        // Without this the overlay is captured like any other window, so anyone you present to
+        // sees your usage percentages and spend — on a call, in a recorded demo, in every
+        // Cmd-Shift-4. That is a leak the user never opted into, so exclusion is the default.
+        //
+        // MUGA_ALLOW_CAPTURE exists only so the app can be screenshotted while it is being
+        // built; the exclusion is otherwise absolute, and that includes hiding it from the
+        // developer's own tooling.
+        if ProcessInfo.processInfo.environment["MUGA_ALLOW_CAPTURE"] == nil {
+            sharingType = .none
+        }
 
         let size = placement.panelFrame.size
         let host = PassthroughHostingView(rootView: content)
@@ -146,20 +184,19 @@ final class OverlayPanel: NSPanel {
     /// Applies the rect SwiftUI just measured to both the hover tracking area and the click
     /// hit-test region, so the two can never disagree about where the slab is.
     func updateInteractiveRect(_ rect: CGRect) {
-        guard let container = contentView else { return }
-        // SwiftUI reports global coordinates with a top-left origin; AppKit views are
-        // bottom-left. Flip, then pad so the hover edge is forgiving.
-        let flipped = CGRect(x: rect.minX,
-                             y: container.bounds.height - rect.maxY,
-                             width: rect.width,
-                             height: rect.height)
-        (host as? any InteractiveRectHosting)?.setInteractiveRect(flipped.insetBy(dx: -2, dy: -2))
-        hoverView.trackedRect = flipped.insetBy(dx: -8, dy: -8)
+        // Both the hosting view and the tracking view are flipped, so the rect SwiftUI
+        // measured can be used as-is. Padding makes the hover edge forgiving.
+        (host as? any InteractiveRectHosting)?.setInteractiveRect(rect.insetBy(dx: -2, dy: -2))
+        hoverView.trackedRect = rect.insetBy(dx: -8, dy: -8)
     }
 
     /// Installs the context-menu handler on the hosting view.
     func setRightClickHandler(_ handler: @escaping (NSPoint) -> Void) {
         (host as? any InteractiveRectHosting)?.setRightClickHandler(handler)
+    }
+
+    func setLeftClickHandler(_ handler: @escaping (NSPoint) -> Void) {
+        (host as? any InteractiveRectHosting)?.setLeftClickHandler(handler)
     }
 
     func apply(_ placement: SlabPlacement) {
