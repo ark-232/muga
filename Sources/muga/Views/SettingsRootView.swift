@@ -3,6 +3,12 @@ import ServiceManagement
 import MugaKit
 
 /// Settings, hosted in a window the delegate owns.
+///
+/// Three flat, unrelated sections is toolbar-tab territory, not sidebar territory: a sidebar
+/// earns its chrome at five or more destinations, and System Settings only moved to one because
+/// it has thirty. Sizes and rhythm below follow what crafted Mac utilities actually use —
+/// 24pt outer padding, 24pt between sections, 11pt uppercase secondary section headers — rather
+/// than SwiftUI's defaults, which are what make a settings pane read as unstyled.
 struct SettingsRootView: View {
     @Bindable var state: AppState
 
@@ -11,14 +17,71 @@ struct SettingsRootView: View {
             Tab("Slab", systemImage: "rectangle.righthalf.inset.filled") {
                 SlabPane(state: state)
             }
-            Tab("Providers", systemImage: "list.bullet") {
+            Tab("Providers", systemImage: "circle.hexagongrid") {
                 ProvidersPane(state: state)
             }
             Tab("About", systemImage: "info.circle") {
                 AboutPane()
             }
         }
-        .frame(width: 620, height: 470)
+        .frame(width: Metrics.windowWidth, height: Metrics.windowHeight)
+    }
+}
+
+enum Metrics {
+    static let windowWidth: CGFloat = 600
+    static let windowHeight: CGFloat = 486
+    static let outerPadding: CGFloat = 24
+    static let sectionSpacing: CGFloat = 24
+    static let rowSpacing: CGFloat = 10
+}
+
+/// Section header: 11pt uppercase semibold secondary, with an optional explanatory line.
+/// Replaces `Section("Title")`, whose default styling is the clearest tell of an unstyled form.
+struct PaneSection<Content: View>: View {
+    let title: String
+    var note: String?
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title.uppercased())
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .kerning(0.4)
+            if let note {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            GroupBox {
+                VStack(alignment: .leading, spacing: Metrics.rowSpacing) {
+                    content
+                }
+                .padding(4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+}
+
+/// A settings row with a fixed-width leading label, which is what makes a column of controls
+/// read as a form rather than a stack of unrelated widgets.
+struct SettingRow<Control: View>: View {
+    let label: String
+    var help: String?
+    @ViewBuilder var control: Control
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(label)
+                .font(.system(size: 13))
+                .frame(width: 118, alignment: .leading)
+            control
+            Spacer(minLength: 0)
+        }
+        .help(help ?? "")
     }
 }
 
@@ -28,146 +91,164 @@ struct SlabPane: View {
     @Bindable var state: AppState
 
     var body: some View {
-        HStack(alignment: .top, spacing: 20) {
-            Form {
-                Section {
-                    Picker("Position", selection: $state.preferences.edge) {
-                        ForEach(SlabEdge.allCases) { edge in
-                            Text(edge.label).tag(edge)
+        ScrollView {
+            VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
+                DisplayPreview(state: state)
+
+                PaneSection(title: "Placement") {
+                    SettingRow(label: "Position") {
+                        Picker("", selection: $state.preferences.edge) {
+                            ForEach(SlabEdge.allCases) { Text($0.label).tag($0) }
                         }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .frame(width: 190)
                     }
-                    .pickerStyle(.radioGroup)
                     Text(state.preferences.edge.detail)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                } header: {
-                    Text("Placement")
-                }
 
-                if state.preferences.edge != .besideNotch {
-                    Section {
-                        LabeledContent("Vertical offset") {
-                            HStack {
-                                Slider(value: $state.preferences.verticalOffset,
-                                       in: -260...260)
+                    if state.preferences.edge != .besideNotch {
+                        Divider().opacity(0.5)
+                        SettingRow(label: "Vertical offset",
+                                   help: "Distance from the centre of the screen edge.") {
+                            HStack(spacing: 10) {
+                                Slider(value: $state.preferences.verticalOffset, in: -260...260)
+                                    .frame(width: 190)
                                 Text("\(Int(state.preferences.verticalOffset))")
+                                    .font(.system(size: 12))
                                     .monospacedDigit()
-                                    .font(.caption)
-                                    .frame(width: 34, alignment: .trailing)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 32, alignment: .trailing)
+                                    .fixedSize()
+                                Button("Centre") { state.preferences.verticalOffset = 0 }
+                                    .controlSize(.small)
+                                    .disabled(state.preferences.verticalOffset == 0)
                             }
                         }
-                        Button("Centre") { state.preferences.verticalOffset = 0 }
-                            .buttonStyle(.link)
                     }
                 }
 
-                Section {
-                    Picker("Show slab", selection: $state.preferences.visibility) {
-                        ForEach(SlabVisibility.allCases) { v in
-                            Text(v.label).tag(v)
+                PaneSection(title: "Visibility") {
+                    SettingRow(label: "Show slab") {
+                        Picker("", selection: $state.preferences.visibility) {
+                            ForEach(SlabVisibility.allCases) { Text($0.label).tag($0) }
                         }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .frame(width: 190)
                     }
                     Text(state.preferences.visibility.detail)
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
                     if state.preferences.visibility == .whenActive {
-                        LabeledContent("Fade out after") {
-                            HStack {
+                        Divider().opacity(0.5)
+                        SettingRow(label: "Fade out after") {
+                            HStack(spacing: 10) {
                                 Slider(value: $state.preferences.idleFadeSeconds, in: 15...600)
+                                    .frame(width: 190)
                                 Text("\(Int(state.preferences.idleFadeSeconds))s")
+                                    .font(.system(size: 12))
                                     .monospacedDigit()
-                                    .font(.caption)
-                                    .frame(width: 44, alignment: .trailing)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 40, alignment: .trailing)
+                                    .fixedSize()
                             }
                         }
                     }
-                } header: {
-                    Text("Visibility")
                 }
 
-                Section {
+                PaneSection(title: "General") {
                     LaunchAtLoginToggle()
+                    Text("Muga is excluded from screenshots and screen shares, so your usage "
+                         + "is not visible when you present.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .formStyle(.grouped)
-
-            SlabPreview(state: state)
-                .frame(width: 190)
-                .padding(.top, 14)
+            .padding(Metrics.outerPadding)
         }
-        .padding(.trailing, 16)
     }
 }
 
-/// A miniature of the display showing where the slab will sit.
+/// A to-scale mock of the display with the slab drawn where it will actually sit.
 ///
-/// Deliberately not the real slab under `.scaleEffect`: materials, corner radii and shadows do
-/// not scale coherently, which is exactly why scaled previews look subtly wrong. This draws the
-/// same silhouette at preview metrics.
-struct SlabPreview: View {
+/// Drawn at preview metrics rather than the real view under `.scaleEffect`: materials, corner
+/// radii and shadows do not scale coherently, which is why scaled previews look subtly wrong.
+/// The bezel matters — without it the preview reads as an abstract diagram instead of a screen.
+struct DisplayPreview: View {
     @Bindable var state: AppState
 
     var body: some View {
-        VStack(spacing: 8) {
+        GroupBox {
             GeometryReader { geo in
-                let screen = CGRect(origin: .zero, size: geo.size)
-                ZStack(alignment: .topLeading) {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.secondary.opacity(0.12))
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.secondary.opacity(0.35), lineWidth: 1)
+                let inset: CGFloat = 10
+                let screen = CGRect(x: inset, y: inset,
+                                    width: geo.size.width - inset * 2,
+                                    height: geo.size.height - inset * 2)
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color(white: 0.10))
+                        .frame(width: screen.width, height: screen.height)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(.quaternary, lineWidth: 1)
+                        }
+                        .shadow(color: .black.opacity(0.25), radius: 3, y: 2)
 
                     // Menu bar and notch, for orientation.
-                    Rectangle()
-                        .fill(Color.secondary.opacity(0.18))
-                        .frame(height: 7)
-                    Capsule()
-                        .fill(Color.black.opacity(0.65))
-                        .frame(width: geo.size.width * 0.16, height: 7)
-                        .position(x: screen.midX, y: 3.5)
+                    VStack(spacing: 0) {
+                        ZStack {
+                            Rectangle().fill(Color.white.opacity(0.10))
+                            Capsule()
+                                .fill(Color.black)
+                                .frame(width: screen.width * 0.15, height: 8)
+                        }
+                        .frame(height: 8)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(width: screen.width, height: screen.height)
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
-                    miniSlab(in: geo.size)
+                    slab(in: screen)
                 }
+                .frame(width: geo.size.width, height: geo.size.height)
             }
-            .frame(height: 118)
-
-            Text(state.preferences.visibility == .hidden
-                 ? "Menu bar only"
-                 : state.preferences.edge.label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            .frame(height: 128)
         }
     }
 
     @ViewBuilder
-    private func miniSlab(in size: CGSize) -> some View {
+    private func slab(in screen: CGRect) -> some View {
         if state.preferences.visibility != .hidden {
-            let w: CGFloat = 13
-            let h: CGFloat = 46
-            let offsetFraction = state.preferences.verticalOffset / 260
+            let w: CGFloat = 12
+            let h: CGFloat = 52
+            let mirrored = state.preferences.edge == .leftEdge
+            let fraction = state.preferences.verticalOffset / 260
             let y: CGFloat = {
                 switch state.preferences.edge {
-                case .besideNotch: return 7 + h / 2
-                default: return size.height / 2 + CGFloat(offsetFraction) * (size.height / 2 - h / 2)
+                case .besideNotch: 8 + h / 2
+                default: screen.height / 2 - CGFloat(fraction) * (screen.height / 2 - h / 2 - 6)
                 }
             }()
             let x: CGFloat = {
                 switch state.preferences.edge {
-                case .leftEdge: return w / 2
-                case .rightEdge: return size.width - w / 2
-                case .besideNotch: return size.width * 0.66
+                case .leftEdge:    w / 2
+                case .rightEdge:   screen.width - w / 2
+                case .besideNotch: screen.width * 0.72
                 }
             }()
 
             EdgeSlab(edgeRadius: 5, leadingRadius: 6)
                 .fill(Color.black)
                 .frame(width: w, height: h)
-                // The left-edge variant is the same silhouette mirrored.
-                .scaleEffect(x: state.preferences.edge == .leftEdge ? -1 : 1, y: 1)
-                .position(x: x, y: min(max(y, h / 2 + 7), size.height - h / 2))
-                .animation(.snappy(duration: 0.25), value: state.preferences.edge)
-                .animation(.snappy(duration: 0.25), value: state.preferences.verticalOffset)
+                .scaleEffect(x: mirrored ? -1 : 1, y: 1)
+                .position(x: screen.minX + x,
+                          y: screen.minY + min(max(y, h / 2 + 8), screen.height - h / 2))
+                .animation(.snappy(duration: 0.28), value: state.preferences.edge)
+                .animation(.snappy(duration: 0.28), value: state.preferences.verticalOffset)
         }
     }
 }
@@ -183,11 +264,10 @@ struct LaunchAtLoginToggle: View {
         VStack(alignment: .leading, spacing: 4) {
             // The binding reads the SYSTEM state and writes only on user interaction.
             //
-            // The obvious version — @State mirroring the status, with .onChange calling
-            // register() — is a trap, and it bit here: any programmatic sync of that state
-            // (an .onAppear, a view rebuild) fires .onChange and registers a real login item
-            // the user never asked for. This app did exactly that to its author's Mac.
-            // Registering is a change to the user's system and must happen only on a click.
+            // The obvious version — @State mirroring the status with .onChange calling
+            // register() — fires on any programmatic sync (an .onAppear, a view rebuild) and
+            // would register a login item the user never asked for. Changing the user's login
+            // items must happen only on a click.
             Toggle("Launch at login", isOn: Binding(
                 get: { _ = revision; return status == .enabled },
                 set: { apply($0) }
@@ -195,8 +275,16 @@ struct LaunchAtLoginToggle: View {
             if let problem {
                 Text(problem).font(.caption).foregroundStyle(.secondary)
             } else if status == .requiresApproval {
-                Text("Approve Muga in System Settings › General › Login Items.")
-                    .font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Text("Approve Muga in Login Items.")
+                        .font(.caption).foregroundStyle(.orange)
+                    Button("Open System Settings") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .controlSize(.small)
+                }
             }
         }
         // Re-read on appear rather than trusting a cached value: the user can change this
@@ -222,50 +310,60 @@ struct ProvidersPane: View {
     @Bindable var state: AppState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Drag to reorder. The slab shows them top to bottom in this order.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 20)
-                .padding(.top, 16)
-                .padding(.bottom, 10)
-
-            List {
-                ForEach($state.preferences.slots) { $slot in
-                    HStack(spacing: 10) {
-                        Image(systemName: "line.3.horizontal")
-                            .foregroundStyle(.tertiary)
-                        ProviderMark(provider: slot.provider, size: 13)
-                            .foregroundStyle(slot.enabled ? Color.primary : .secondary)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(slot.provider.displayName)
-                                .font(.system(size: 13, weight: .medium))
-                            Text(sourceDescription(for: slot.provider))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+        ScrollView {
+            VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
+                PaneSection(title: "Order",
+                            note: "Drag to reorder. The slab shows them top to bottom in this order.") {
+                    List {
+                        ForEach($state.preferences.slots) { $slot in
+                            HStack(spacing: 10) {
+                                Image(systemName: "line.3.horizontal")
+                                    .foregroundStyle(.tertiary)
+                                ZStack {
+                                    Circle()
+                                        .fill(Color.black.opacity(0.85))
+                                        .frame(width: 24, height: 24)
+                                    ProviderMark(provider: slot.provider, size: 13)
+                                        .foregroundStyle(.white)
+                                }
+                                .opacity(slot.enabled ? 1 : 0.4)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(slot.provider.displayName)
+                                        .font(.system(size: 13, weight: .medium))
+                                    Text(source(for: slot.provider))
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Toggle("", isOn: $slot.enabled)
+                                    .labelsHidden()
+                                    .toggleStyle(.switch)
+                                    .controlSize(.small)
+                            }
+                            .padding(.vertical, 5)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 2, bottom: 0, trailing: 2))
                         }
-                        Spacer()
-                        Toggle("", isOn: $slot.enabled).labelsHidden()
+                        // On macOS `.onMove` needs no EditMode; List supplies the drag affordance.
+                        .onMove { indices, destination in
+                            withAnimation(.snappy(duration: 0.25)) {
+                                state.preferences.slots.move(fromOffsets: indices,
+                                                             toOffset: destination)
+                            }
+                        }
                     }
-                    .padding(.vertical, 3)
+                    .listStyle(.plain)
+                    .scrollDisabled(true)
+                    .frame(height: CGFloat(state.preferences.slots.count) * 42 + 6)
                 }
-                // On macOS, onMove works without any EditMode; List provides the drag
-                // affordance on hover.
-                .onMove { indices, destination in
-                    withAnimation(.snappy(duration: 0.25)) {
-                        state.preferences.slots.move(fromOffsets: indices, toOffset: destination)
-                    }
-                }
-            }
-            .listStyle(.inset)
 
-            Divider()
-            AccuracySection(state: state)
-                .padding(16)
+                AccuracySection(state: state)
+            }
+            .padding(Metrics.outerPadding)
         }
     }
 
-    private func sourceDescription(for provider: Provider) -> String {
+    private func source(for provider: Provider) -> String {
         switch provider {
         case .claude: "~/.claude/projects"
         case .codex:  "~/.codex/sessions"
@@ -277,31 +375,23 @@ struct ProvidersPane: View {
 ///
 /// Presented with the trade-off stated plainly rather than buried, because enabling it uses a
 /// credential belonging to another application and Anthropic's terms speak to that directly.
-/// A user who turns this on should know exactly what they are turning on.
 struct AccuracySection: View {
     @Bindable var state: AppState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Accuracy")
-                .font(.system(size: 12, weight: .semibold))
-
-            Text("By default Muga reads only the local transcripts these tools already write. "
-                 + "Providers do not publish plan ceilings, so session and weekly percentages "
-                 + "are inferred from your own history and shown with a dashed ring and a ~.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Toggle(isOn: $state.preferences.useAnthropicOAuth) {
-                Text("Use exact figures from Anthropic")
-            }
+        PaneSection(
+            title: "Accuracy",
+            note: "By default Muga reads only the local transcripts these tools already write. "
+                + "Providers do not publish plan ceilings, so percentages are inferred from your "
+                + "own history and drawn with a dotted ring."
+        ) {
+            Toggle("Use exact figures from Anthropic", isOn: $state.preferences.useAnthropicOAuth)
 
             Text("Reads the credential Claude Code stores in your Keychain and calls an "
                  + "undocumented Anthropic endpoint. macOS will ask your permission the first "
                  + "time. Anthropic's terms restrict third-party use of subscription "
-                 + "credentials, and the endpoint can change or stop working without notice. "
-                 + "Everything else in Muga keeps working either way.")
+                 + "credentials, and the endpoint can change without notice. Everything else "
+                 + "keeps working either way.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -319,27 +409,42 @@ struct AccuracySection: View {
 // MARK: - About
 
 struct AboutPane: View {
+    private var version: String {
+        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+        let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
+        return "Version \(v) (\(b))"
+    }
+
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 12) {
             Spacer()
-            EdgeSlab(edgeRadius: 10, leadingRadius: 12)
+            EdgeSlab(edgeRadius: 14, leadingRadius: 16)
                 .fill(Color.black)
-                .frame(width: 34, height: 76)
-                .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
-            Text("Muga").font(.title2.weight(.semibold))
-            Text("See the line before you cross it.")
-                .foregroundStyle(.secondary)
+                .frame(width: 44, height: 96)
+                .shadow(color: .black.opacity(0.3), radius: 10, x: -3, y: 5)
+
+            VStack(spacing: 3) {
+                Text("Muga").font(.system(size: 20, weight: .semibold))
+                Text("See the line before you cross it.")
+                    .foregroundStyle(.secondary)
+                Text(version).font(.caption).foregroundStyle(.tertiary)
+            }
+
             Text("Basque: limit, boundary. Pronounced MOO-gah.")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
+
             Spacer()
-            Text("Estimated figures are marked with a dashed ring and a tilde. Providers do not publish plan ceilings, so those percentages are inferred from your own history.")
+
+            Text("Inferred percentages are drawn with a dotted ring and a dimmed numeral. "
+                 + "Server-reported ones are solid and full strength.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 40)
-                .padding(.bottom, 20)
+                .padding(.horizontal, 48)
+                .padding(.bottom, Metrics.outerPadding)
         }
+        .frame(maxWidth: .infinity)
     }
 }

@@ -15,14 +15,49 @@ public struct TranscriptRecord: Sendable, Hashable {
     /// True when the turn came from a subagent rather than the main conversation.
     public let isSubagent: Bool
 
+    /// Readable name of the subagent that produced this turn, when there was one.
+    ///
+    /// Verified present in real transcripts with values like `general-purpose`, `Explore`,
+    /// `plan-critic`, `code-explorer`, `workflow-subagent`. Subagents are the majority of spend
+    /// on a heavy user's machine and no other tracker names them, so this single field turns
+    /// "62% went somewhere" into "62% went to these, by name".
+    public let agentName: String?
+
+    /// Skill in effect for this turn. Values seen: `dataviz`, `ahots`, `task-triage`.
+    /// Cost-per-skill appears in no other tool.
+    public let skillName: String?
+
+    /// Git branch the work happened on, for cost-per-branch.
+    public let gitBranch: String?
+
+    /// HTTP status when the request failed — `429` rate-limited, `529` overloaded.
+    public let apiErrorStatus: String?
+
+    /// Tool calls made in this turn, by name.
+    public let toolCalls: [String]
+
+    /// Server-side tool usage, billed separately from tokens.
+    public let webSearches: Int
+    public let webFetches: Int
+
     public init(requestID: String?, sessionID: String?, modelID: String,
-                timestamp: Date, tokens: TokenCounts, isSubagent: Bool) {
+                timestamp: Date, tokens: TokenCounts, isSubagent: Bool,
+                agentName: String? = nil, skillName: String? = nil, gitBranch: String? = nil,
+                apiErrorStatus: String? = nil, toolCalls: [String] = [],
+                webSearches: Int = 0, webFetches: Int = 0) {
         self.requestID = requestID
         self.sessionID = sessionID
         self.modelID = modelID
         self.timestamp = timestamp
         self.tokens = tokens
         self.isSubagent = isSubagent
+        self.agentName = agentName
+        self.skillName = skillName
+        self.gitBranch = gitBranch
+        self.apiErrorStatus = apiErrorStatus
+        self.toolCalls = toolCalls
+        self.webSearches = webSearches
+        self.webFetches = webFetches
     }
 
     /// Transcripts carry ISO-8601 with fractional seconds (`2026-06-02T06:55:36.392Z`).
@@ -85,13 +120,30 @@ public struct TranscriptRecord: Sendable, Hashable {
         let sidechain = (rec["isSidechain"] as? Bool) ?? false
         let hasAgentID = rec["agentId"] != nil
 
+        let serverTools = usage["server_tool_use"] as? [String: Any] ?? [:]
+
+        // Tool names invoked this turn, for the error/usage breakdown.
+        var tools: [String] = []
+        if let content = message["content"] as? [[String: Any]] {
+            for block in content where (block["type"] as? String) == "tool_use" {
+                if let name = block["name"] as? String { tools.append(name) }
+            }
+        }
+
         return TranscriptRecord(
             requestID:  rec["requestId"] as? String,
             sessionID:  (rec["sessionId"] as? String) ?? (rec["session_id"] as? String),
             modelID:    model,
             timestamp:  ts,
             tokens:     tokens,
-            isSubagent: pathIsSubagent || sidechain || hasAgentID
+            isSubagent: pathIsSubagent || sidechain || hasAgentID,
+            agentName:  rec["attributionAgent"] as? String,
+            skillName:  rec["attributionSkill"] as? String,
+            gitBranch:  (rec["gitBranch"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+            apiErrorStatus: rec["apiErrorStatus"].map { "\($0)" },
+            toolCalls:  tools,
+            webSearches: int("web_search_requests", in: serverTools),
+            webFetches:  int("web_fetch_requests", in: serverTools)
         )
     }
 }

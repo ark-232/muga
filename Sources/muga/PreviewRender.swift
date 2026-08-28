@@ -19,6 +19,7 @@ enum PreviewRender {
         write(slabSheet, to: dir.appending(path: "slab.png"), scale: 3)
         write(calloutSheet, to: dir.appending(path: "callout.png"), scale: 2)
         write(rampSheet, to: dir.appending(path: "ramp.png"), scale: 3)
+        write(sparkVariants, to: dir.appending(path: "sparks.png"), scale: 4)
         print("rendered into \(dir.path)")
     }
 
@@ -42,6 +43,13 @@ enum PreviewRender {
                     ZStack {
                         Circle().fill(Theme.ringFaceFill).frame(width: size * 1.8, height: size * 1.8)
                         FourPointSparkle().fill(.white).frame(width: size, height: size)
+                    }
+                    // Inverted: a mark that only works white-on-dark is fragile.
+                    ForEach(Provider.allCases, id: \.self) { p in
+                        ZStack {
+                            Circle().fill(Color.white).frame(width: size * 1.8, height: size * 1.8)
+                            ProviderMark(provider: p, size: size).foregroundStyle(.black)
+                        }
                     }
                 }
             }
@@ -116,6 +124,48 @@ enum PreviewRender {
             }
         }
         .padding(26)
+        .background(Color.black)
+    }
+
+    /// Arm-count study for the Claude mark. Three arms reads as a tripod, not a spark; too
+    /// many thin arms fuse at 15pt. This finds the count that survives both.
+    private static var sparkVariants: some View {
+        let configs: [(String, [Double], [CGFloat])] = [
+            ("3", [-95, 25, 150], [1.0, 0.74, 0.56]),
+            ("5", [-90, -18, 54, 126, 198], [1.0, 0.66, 0.86, 0.60, 0.78]),
+            ("6", [-90, -30, 30, 90, 150, 210], [1.0, 0.62, 0.88, 0.66, 0.92, 0.58]),
+            ("7", [-90, -39, 12, 63, 114, 165, 216], [1.0, 0.64, 0.88, 0.58, 0.82, 0.68, 0.90]),
+            ("8", [-90, -45, 0, 45, 90, 135, 180, 225], [1.0, 0.60, 0.86, 0.62, 0.94, 0.58, 0.80, 0.66]),
+        ]
+        return VStack(spacing: 16) {
+            ForEach([15.0, 24.0, 40.0], id: \.self) { size in
+                HStack(spacing: 20) {
+                    Text("\(Int(size))pt")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.5))
+                        .frame(width: 34, alignment: .trailing)
+                    ForEach(configs, id: \.0) { cfg in
+                        VStack(spacing: 4) {
+                            ZStack {
+                                Circle().fill(Theme.ringFaceFill)
+                                    .frame(width: size * 1.85, height: size * 1.85)
+                                AsymmetricSpark(angles: cfg.1, lengths: cfg.2,
+                                                tipWidth: size < 18 ? 0.24 : 0.19,
+                                                baseWidth: size < 18 ? 0.34 : 0.28)
+                                    .fill(.white)
+                                    .frame(width: size, height: size)
+                            }
+                            if size == 15 {
+                                Text(cfg.0)
+                                    .font(.system(size: 9, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.4))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(24)
         .background(Color.black)
     }
 

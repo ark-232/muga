@@ -151,6 +151,80 @@ public struct TranscriptStore: Sendable {
         return out
     }
 
+    /// Records plus the tool-error tally that only lives on user records.
+    public struct Scan: Sendable {
+        public var records: [TranscriptRecord] = []
+        /// Tool name -> number of failed results.
+        public var toolErrors: [String: Int] = [:]
+    }
+
+    /// Reads records **and** tool failures in one pass.
+    ///
+    /// Tool errors cannot be read from assistant records at all: the assistant emits a
+    /// `tool_use` block, and the *failure* comes back later on a USER record as a `tool_result`
+    /// with `is_error`. Counting error rates therefore means reading both record types and
+    /// joining them on `tool_use_id` — which is why a reader that only parses assistant turns
+    /// (as every token counter does) reports a 0% error rate no matter how much is failing.
+    public func scan(files: [TranscriptFile], since: Date? = nil) -> Scan {
+        var byRequest: [String: TranscriptRecord] = [:]
+        var unkeyed: [TranscriptRecord] = []
+        var toolNameByUseID: [String: String] = [:]
+        var errors: [String: Int] = [:]
+
+        for file in files {
+            guard let reader = try? LineReader(url: file.url) else { continue }
+            while let line = try? reader.next() {
+                guard let obj = try? JSONSerialization.jsonObject(with: line),
+                      let rec = obj as? [String: Any] else { continue }
+
+                switch rec["type"] as? String {
+                case "assistant":
+                    // Remember which tool each id refers to, so a later failure can be named.
+                    if let message = rec["message"] as? [String: Any],
+                       let content = message["content"] as? [[String: Any]] {
+                        for block in content where (block["type"] as? String) == "tool_use" {
+                            if let id = block["id"] as? String,
+                               let name = block["name"] as? String {
+                                toolNameByUseID[id] = name
+                            }
+                        }
+                    }
+                    guard let parsed = TranscriptRecord.parse(line: line,
+                                                              pathIsSubagent: file.isSubagent)
+                    else { continue }
+                    if let since, parsed.timestamp < since { continue }
+                    if let rid = parsed.requestID { byRequest[rid] = parsed }
+                    else { unkeyed.append(parsed) }
+
+                case "user":
+                    // Apply the same time window as the records, or errors from outside the
+                    // period get counted against calls from inside it and a tool can report
+                    // more failures than invocations.
+                    if let since {
+                        let ts = (rec["timestamp"] as? String).flatMap(TranscriptRecord.parseDate)
+                        guard let ts, ts >= since else { continue }
+                    }
+                    guard let message = rec["message"] as? [String: Any],
+                          let content = message["content"] as? [[String: Any]] else { continue }
+                    for block in content
+                    where (block["type"] as? String) == "tool_result"
+                        && ((block["is_error"] as? Bool) ?? false) {
+                        let id = block["tool_use_id"] as? String
+                        let name = id.flatMap { toolNameByUseID[$0] } ?? "unknown"
+                        errors[name, default: 0] += 1
+                    }
+
+                default: continue
+                }
+            }
+        }
+
+        var scan = Scan()
+        scan.records = (Array(byRequest.values) + unkeyed).sorted { $0.timestamp < $1.timestamp }
+        scan.toolErrors = errors
+        return scan
+    }
+
     /// Deduplicated records, for callers that need the individual turns rather than a sum
     /// (session-block construction, burn-rate forecasting). Same last-write-wins rule.
     public func records(files: [TranscriptFile], since: Date? = nil) -> [TranscriptRecord] {

@@ -83,5 +83,34 @@ enum Diagnose {
         for m in snap.models.prefix(6) {
             print("    \(m.shortName): \(m.tokens.total.formatted()) tokens, \(String(format: "$%.2f", m.costUSD))")
         }
+
+        let i = snap.insights
+        guard i.turns > 0 else { return }
+        print("\n  INSIGHTS (\(i.turns) turns)")
+        for line in i.headlines { print("    • \(line)") }
+        if !i.byAgent.isEmpty {
+            print("    subagents:")
+            for a in i.byAgent.prefix(6) {
+                print("      \(a.name): \(String(format: "$%.2f", a.costUSD)) over \(a.turns) turns, \(a.tokens.total.formatted()) tokens")
+            }
+        }
+        if !i.bySkill.isEmpty {
+            print("    skills:")
+            for a in i.bySkill.prefix(5) {
+                print("      \(a.name): \(String(format: "$%.2f", a.costUSD)) over \(a.turns) turns")
+            }
+        }
+        if !i.byBranch.isEmpty {
+            print("    branches:")
+            for a in i.byBranch.prefix(5) {
+                print("      \(a.name): \(String(format: "$%.2f", a.costUSD))")
+            }
+        }
+        if !i.tools.isEmpty {
+            print("    tools (by error rate then volume):")
+            for t in i.tools.prefix(8) {
+                print("      \(t.name): \(t.calls) calls, \(t.errors) errors")
+            }
+        }
     }
 }

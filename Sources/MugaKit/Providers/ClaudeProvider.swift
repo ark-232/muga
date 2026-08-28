@@ -36,7 +36,8 @@ public struct ClaudeProvider: Sendable {
                          reported: AnthropicOAuth.Report? = nil) async -> UsageSnapshot {
         let since = Date().addingTimeInterval(-lookback)
         let files = store.discover(modifiedSince: since.addingTimeInterval(-86_400))
-        let records = store.records(files: files, since: since)
+        let scan = store.scan(files: files, since: since)
+        let records = scan.records
 
         guard !records.isEmpty else {
             return UsageSnapshot(provider: .claude, isActive: false)
@@ -113,12 +114,15 @@ public struct ClaudeProvider: Sendable {
         let lastActivity = records.last?.timestamp ?? .distantPast
         let live = Date().timeIntervalSince(lastActivity) < Self.idleThreshold
 
-        return UsageSnapshot(provider: .claude,
-                             windows: windows,
-                             models: models,
-                             capturedAt: .now,
-                             subagentTokens: subagent,
-                             isActive: live)
+        var snapshot = UsageSnapshot(provider: .claude,
+                                     windows: windows,
+                                     models: models,
+                                     capturedAt: .now,
+                                     subagentTokens: subagent,
+                                     isActive: live)
+        snapshot.insights = InsightBuilder.build(records: records, pricing: pricing,
+                                                 toolErrors: scan.toolErrors)
+        return snapshot
     }
 
     /// Anthropic's weekly windows roll at midnight local time; without the OAuth path we can

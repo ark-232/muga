@@ -17,13 +17,15 @@ struct UsageRing: View {
     let utilization: Double
     let confidence: Confidence
     var outer: CGFloat = Theme.ringOuter
-    var stroke: CGFloat = Theme.ringStroke
+    var stroke: CGFloat? = nil
     var isActive: Bool = true
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var sweep: Double { min(max(utilization, 0), 1) }
+    /// Thickens near the limit so severity survives colour blindness and greyscale.
+    private var lineWidth: CGFloat { stroke ?? Theme.strokeWidth(for: utilization) }
     /// Colour comes from headroom, not from the provider — see Theme.headroomColor.
     private var color: Color { Theme.arc(for: provider, utilization: utilization) }
     private var faceSize: CGFloat { outer * (Theme.ringFace / Theme.ringOuter) }
@@ -34,21 +36,30 @@ struct UsageRing: View {
             // 34pt diameter a fine dash reads as gear teeth rather than as a signal.
             Circle()
                 .stroke(Theme.ringTrack,
-                        style: StrokeStyle(lineWidth: stroke, lineCap: .round,
+                        style: StrokeStyle(lineWidth: lineWidth, lineCap: .round,
                                            dash: confidence.isExact ? [] : [0.5, 6]))
 
             // The glow sits under the arc, not over it, so the stroke stays crisp.
             if !reduceTransparency {
                 arcShape
-                    .stroke(color, style: StrokeStyle(lineWidth: stroke, lineCap: .round))
-                    .blur(radius: stroke * 1.1)
+                    .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                    .blur(radius: lineWidth * 1.1)
                     .opacity(0.85)
             }
             arcShape
-                .stroke(color, style: StrokeStyle(lineWidth: stroke, lineCap: .round))
+                .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
 
             Circle()
                 .fill(Theme.ringFaceFill)
+                .frame(width: faceSize, height: faceSize)
+
+            // Provider identity lives here, not in the arc.
+            //
+            // Because the arc now encodes headroom, the mark is the only thing left telling
+            // three same-sized badges apart. A thin brand-tinted hairline around the face gives
+            // recognition a second cue without competing with the severity signal.
+            Circle()
+                .strokeBorder(Theme.arcColor(for: provider).opacity(0.55), lineWidth: 1)
                 .frame(width: faceSize, height: faceSize)
 
             ProviderMark(provider: provider, size: outer * (Theme.markSize / Theme.ringOuter))
@@ -85,19 +96,32 @@ struct RingGroup: View {
                       utilization: utilization,
                       confidence: confidence,
                       isActive: isActive)
+            // SF Pro, not Rounded: rounded terminals cost the stroke contrast that separates
+            // 3/8/6/9 at 13pt, which is the opposite of what a glanceable readout needs.
+            // Weight is the third severity channel.
             Text(label)
-                .font(.system(size: Theme.percentFont, weight: .semibold, design: .rounded))
+                .font(.system(size: Theme.percentFont,
+                              weight: Theme.percentWeight(for: utilization)))
                 .monospacedDigit()
                 .contentTransition(.numericText(value: utilization))
-                .foregroundStyle(isActive ? Theme.primaryText : Theme.secondaryText)
+                .foregroundStyle(numeralColor)
         }
         .animation(Theme.counter, value: utilization)
     }
 
     private var label: String {
         guard window != nil else { return "--" }
-        let pct = Int((utilization * 100).rounded())
-        // The tilde is the text half of the estimated-vs-reported contract.
-        return confidence.isExact ? "\(pct)%" : "~\(pct)%"
+        return "\(Int((utilization * 100).rounded()))%"
+    }
+
+    /// Estimated values are dimmed rather than prefixed.
+    ///
+    /// A tilde is one glyph wide, easy to lose beside a percent sign at 13pt, and reads as a
+    /// minus sign to some eyes. Instrumentation UIs mark derived values typographically
+    /// instead: full-strength for measured, secondary for inferred. The dotted ring track
+    /// carries the same distinction at a glance.
+    private var numeralColor: Color {
+        guard isActive else { return Theme.secondaryText }
+        return confidence.isExact ? Theme.primaryText : Theme.primaryText.opacity(0.62)
     }
 }

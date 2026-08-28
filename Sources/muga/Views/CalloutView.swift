@@ -99,9 +99,76 @@ struct CalloutView: View {
                     ModelRow(family: share.family, share: pct, provider: provider)
                 }
             }
+
+            insights
+
+            // Costs are API-equivalent, not what a subscription is billed. Users punish a
+            // tracker hard for a confident wrong number, so the caveat is stated, not implied.
+            Text("Costs are API-equivalent estimates, not your actual bill.")
+                .font(.system(size: 9))
+                .foregroundStyle(Theme.secondaryText.opacity(0.75))
+                .padding(.top, 2)
         }
         .animation(Theme.counter, value: t.total)
         .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+}
+
+extension CalloutView {
+    /// The analysis layer, which is the part no other tracker shows.
+    @ViewBuilder
+    var insights: some View {
+        let i = snapshot.insights
+
+        if !i.byAgent.isEmpty {
+            Divider().overlay(Color.white.opacity(0.10)).padding(.vertical, 2)
+            SectionLabel("Subagents")
+            ForEach(i.byAgent.prefix(4)) { agent in
+                StatRow(label: agent.name,
+                        value: "\(Insights.Format.money(agent.costUSD))  ·  \(agent.turns)")
+            }
+        }
+
+        if !i.bySkill.isEmpty {
+            SectionLabel("Skills").padding(.top, 4)
+            ForEach(i.bySkill.prefix(3)) { skill in
+                StatRow(label: skill.name, value: Insights.Format.money(skill.costUSD))
+            }
+        }
+
+        let noisy = i.tools.filter { $0.errors > 0 }.prefix(3)
+        if !noisy.isEmpty {
+            SectionLabel("Tool failures").padding(.top, 4)
+            ForEach(Array(noisy)) { tool in
+                StatRow(label: tool.name,
+                        value: "\(tool.errors)/\(tool.calls)  ·  \(Insights.Format.percent(tool.errorRate))",
+                        emphasis: tool.errorRate > 0.15)
+            }
+        }
+
+        if i.rateLimited > 0 || i.webSearches + i.webFetches > 0 {
+            SectionLabel("Other").padding(.top, 4)
+            if i.rateLimited > 0 {
+                StatRow(label: "Rate-limited", value: "\(i.rateLimited)x", emphasis: true)
+            }
+            if i.webSearches + i.webFetches > 0 {
+                StatRow(label: "Web calls (billed separately)",
+                        value: "\(i.webSearches + i.webFetches)")
+            }
+        }
+    }
+}
+
+/// Small uppercase divider label inside the callout.
+struct SectionLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text.uppercased())
+            .font(.system(size: 9, weight: .semibold))
+            .kerning(0.5)
+            .foregroundStyle(Theme.secondaryText.opacity(0.8))
     }
 }
 

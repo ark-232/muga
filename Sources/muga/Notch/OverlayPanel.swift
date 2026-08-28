@@ -118,6 +118,13 @@ final class OverlayPanel: NSPanel {
         isMovable = false
         isReleasedWhenClosed = false
         animationBehavior = .none
+        // Keep the slab out of screenshots, screen recordings and screen shares.
+        //
+        // Without this the overlay is captured like any other window, so anyone you present
+        // to sees your usage percentages and spend — on a call, in a recorded demo, in every
+        // Cmd-Shift-4. That is a privacy leak the user never opted into, and the default has
+        // to be exclusion.
+        sharingType = .none
 
         let size = placement.panelFrame.size
         let host = PassthroughHostingView(rootView: content)

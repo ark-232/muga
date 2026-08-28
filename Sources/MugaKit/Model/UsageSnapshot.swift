@@ -191,6 +191,9 @@ public struct UsageSnapshot: Codable, Sendable, Hashable {
     /// completely unsurfaced number in every competing tool.
     public var subagentTokens: TokenCounts
 
+    /// The analysis layer: named subagent spend, skills, tools, thinking share, and the rest.
+    public var insights = Insights()
+
     /// Nil-equivalent state: provider installed but idle. The UI collapses to a quiet glyph
     /// rather than animating a meaningless zero.
     public var isActive: Bool
